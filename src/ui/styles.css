@@ -1,0 +1,81 @@
+:root {
+  --bg: #0f1a14;
+  --panel: #18261e;
+  --felt: #1d5236;
+  --text: #e8efe9;
+  --muted: #93a89b;
+  --accent: #f2c14e;
+  --fold: #8a5a5a;
+  --call: #4f7fb8;
+  --bet: #c9873a;
+  --good: #3f9b62;
+  --ok: #b9962f;
+  --bad: #b8483f;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+body { margin: 0; }
+.app { max-width: 860px; margin: 0 auto; padding: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+h1 { font-size: 1.4rem; margin: 0 8px 0 0; }
+h2 { font-size: 1.15rem; margin: 0 0 8px; }
+h3 { font-size: 1rem; margin: 16px 0 6px; }
+nav { display: flex; gap: 4px; margin-left: auto; }
+button, select {
+  font: inherit; color: var(--text); background: #2a3b31; border: 1px solid #3c5145;
+  border-radius: 6px; padding: 6px 12px; cursor: pointer;
+}
+button:hover:not(:disabled) { background: #34493c; }
+button:disabled { cursor: default; opacity: 0.6; }
+button.active, button.primary, button.active:hover:not(:disabled), button.primary:hover:not(:disabled) { background: var(--accent); color: #1b1b1b; border-color: var(--accent); }
+button.link { background: none; border: none; color: var(--accent); padding: 0 4px; text-decoration: underline; }
+.panel { background: var(--panel); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+.panel.error { border: 1px solid var(--bad); }
+.muted { color: var(--muted); }
+.label { color: var(--muted); font-size: 0.85rem; margin-bottom: 4px; }
+
+.table { background: radial-gradient(ellipse at center, #236240 0%, var(--felt) 70%); display: grid; gap: 14px; }
+.seat .cards, .cards { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.card {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 38px; height: 54px;
+  padding: 0 4px; background: #fbfbf7; color: #1b1b1b; border-radius: 6px; font-weight: 700; font-size: 1.15rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4); box-sizing: border-box;
+}
+.card.red { color: #c0392b; }
+.card.back { background: repeating-linear-gradient(45deg, #7d2b2b, #7d2b2b 5px, #8e3636 5px, #8e3636 10px); color: transparent; }
+.card.empty { background: transparent; border: 2px dashed rgba(255, 255, 255, 0.3); box-shadow: none; }
+td .card { min-width: 28px; height: 32px; font-size: 0.95rem; margin-right: 2px; }
+p .card { min-width: 26px; height: 30px; font-size: 0.9rem; vertical-align: middle; }
+.card-button { padding: 4px; background: none; border: none; }
+.facts { display: grid; gap: 4px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.actions button { font-size: 1.05rem; padding: 10px 18px; background: #f4f1e6; color: #1b1b1b; border-color: #f4f1e6; }
+.actions button:hover:not(:disabled) { background: #fff; }
+.actions button.chosen { outline: 3px solid var(--accent); opacity: 1; }
+.actions button.best { outline: 3px solid var(--good); opacity: 1; }
+
+.feedback { border-left: 6px solid var(--muted); }
+.feedback.best { border-color: var(--good); }
+.feedback.fine { border-color: var(--ok); }
+.feedback.mistake { border-color: var(--bad); }
+table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid #2c3d33; }
+th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
+tr.chosen td { background: rgba(242, 193, 78, 0.12); }
+
+.hints { margin-top: 10px; display: grid; gap: 8px; }
+.numbers { display: grid; gap: 4px; }
+.range { display: grid; gap: 3px; }
+.range-row { display: flex; align-items: center; gap: 8px; }
+.range-label { width: 36px; font-weight: 700; }
+.bar { display: inline-block; height: 14px; background: var(--call); border-radius: 3px; min-width: 2px; }
+.score { display: flex; justify-content: space-between; align-items: center; }
+
+.breadcrumbs { margin-bottom: 10px; line-height: 1.8; }
+.legend { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 2px; vertical-align: middle; }
+.stack { display: flex; height: 22px; border-radius: 4px; overflow: hidden; background: #26352c; }
+.stack span { display: flex; align-items: center; justify-content: center; font-size: 0.75rem; color: #fff; }
+table.strategy td:last-child { width: 60%; }
+tr.unreached { opacity: 0.35; }
