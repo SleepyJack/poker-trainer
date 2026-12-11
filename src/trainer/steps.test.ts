@@ -13,15 +13,11 @@ import {
   evCallFormula,
   oddsGivenFormula,
   rangeFromRankWeights,
-  STEPS,
-  StepId,
 } from "./steps";
 
 const game = new Game(LEDUC);
 const { solver, strategy } = solve(game, { targetExploitability: 1e-3 });
 const tree = solver.tree;
-const defaults = new Set(STEPS.filter((s) => s.defaultOn).map((s) => s.id));
-const all = new Set<StepId>(STEPS.map((s) => s.id));
 const card = (label: string) => {
   // e.g. "K0" = K of suit 0
   return LEDUC.ranks.indexOf(label[0]) * LEDUC.suits + Number(label[1]);
@@ -58,8 +54,7 @@ describe("formulas", () => {
 describe("steps", () => {
   it("shows the right steps at the first decision of a hand", () => {
     const d: Decision = { game, strategy, node: tree.root as DecisionNode, hero: 0, heroHand: game.handId([card("K0")]) };
-    expect(applicableSteps(d, defaults)).toEqual(["equityRandom", "oddsGiven", "act"]);
-    expect(applicableSteps(d, all)).toEqual(["equityRandom", "oddsGiven", "bluffBreakeven", "evBet", "act"]);
+    expect(applicableSteps(d)).toEqual(["equityRandom", "oddsGiven", "bluffBreakeven", "evBet"]);
   });
 
   it("computes equity against a random card by counting", () => {

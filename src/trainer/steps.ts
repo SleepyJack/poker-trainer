@@ -27,32 +27,53 @@ export type StepId =
   | "bluffBreakeven"
   | "callOnPotOdds"
   | "evCall"
-  | "evBet"
-  | "act";
+  | "evBet";
 
 export interface StepInfo {
   id: StepId;
-  number: number;
   title: string;
-  /** What the player is asked. */
-  prompt: string;
   defaultOn: boolean;
-  /** The act step can't be switched off. */
-  required?: boolean;
 }
 
 export const STEPS: StepInfo[] = [
-  { id: "equityRandom", number: 1, title: "Equity vs. a random card", prompt: "If every card they could hold were equally likely, what's your equity?", defaultOn: true },
-  { id: "range", number: 2, title: "Estimate their range", prompt: "Given how they've played, how likely is each card?", defaultOn: false },
-  { id: "equityRange", number: 3, title: "Equity vs. their range", prompt: "Given how they've played, what's your equity against what they're likely to hold?", defaultOn: true },
-  { id: "potOdds", number: 4, title: "Pot odds", prompt: "What equity do you need for calling to break even?", defaultOn: true },
-  { id: "oddsGiven", number: 5, title: "Pot odds you'd give by betting", prompt: "If you bet or raise, what equity would they need to call?", defaultOn: true },
-  { id: "bluffBreakeven", number: 6, title: "How often a bluff must work", prompt: "If you bet or raise, how often must they fold for a pure bluff to break even?", defaultOn: false },
-  { id: "callOnPotOdds", number: 7, title: "Call or fold on pot odds alone?", prompt: "Going only by your equity and the pot odds: call or fold?", defaultOn: true },
-  { id: "evCall", number: 8, title: "EV of calling", prompt: "How many chips is calling worth, compared with folding, if there's no more betting?", defaultOn: false },
-  { id: "evBet", number: 9, title: "EV of betting or raising", prompt: "How often will they fold, and what's betting or raising worth compared with giving up now?", defaultOn: false },
-  { id: "act", number: 10, title: "Act", prompt: "Your move.", defaultOn: true, required: true },
+  { id: "equityRandom", title: "Equity vs. a random card", defaultOn: true },
+  { id: "range", title: "Estimate their range", defaultOn: false },
+  { id: "equityRange", title: "Equity vs. their range", defaultOn: true },
+  { id: "potOdds", title: "Pot odds", defaultOn: true },
+  { id: "oddsGiven", title: "Pot odds you'd give by betting", defaultOn: true },
+  { id: "bluffBreakeven", title: "How often a bluff must work", defaultOn: false },
+  { id: "callOnPotOdds", title: "Call or fold on pot odds alone?", defaultOn: true },
+  { id: "evCall", title: "EV of calling", defaultOn: false },
+  { id: "evBet", title: "EV of betting or raising", defaultOn: false },
 ];
+
+/** The question for a step, with this decision's numbers filled in. */
+export function stepPrompt(id: StepId, t: Truths): string {
+  const verb = t.toCall > 0 ? "raise" : "bet";
+  const bet = t.betAmount ?? 0;
+  const putIn = t.toCall > 0 ? `raise, putting in ${bet} chips (${t.toCall} to call plus ${bet - t.toCall} more)` : `bet ${bet}`;
+  switch (id) {
+    case "equityRandom":
+      return "If every card they could hold were equally likely, what's your equity?";
+    case "range":
+      return "Given how they've played, how likely is each card?";
+    case "equityRange":
+      return "Given how they've played, what's your equity against what they're likely to hold?";
+    case "potOdds":
+      return `You must call ${t.toCall} into a pot of ${t.pot}. What equity do you need for calling to break even?`;
+    case "oddsGiven":
+      return `If you ${putIn}, what equity would they need to call?`;
+    case "bluffBreakeven":
+      return `If you ${putIn} as a pure bluff, how often must they fold for it to break even?`;
+    case "callOnPotOdds":
+      return "Going only by your equity and the pot odds: call or fold?";
+    case "evCall":
+      return `How many chips is calling ${t.toCall} worth, compared with folding, if there's no more betting?`;
+    case "evBet":
+      return `If you ${verb === "raise" ? putIn : `bet ${bet}`}: how often will they fold, and what's it worth compared with giving up now?`;
+  }
+}
+
 
 export const stepInfo = (id: StepId): StepInfo => STEPS.find((s) => s.id === id)!;
 
@@ -110,7 +131,8 @@ export function opponentHasActed(d: Decision): boolean {
 const betIndex = (node: DecisionNode) => node.actions.findIndex((a) => a.code === "b");
 const callIndex = (node: DecisionNode) => node.actions.findIndex((a) => a.code === "c");
 
-export function applicableSteps(d: Decision, enabled: ReadonlySet<StepId>): StepId[] {
+/** The steps that apply at this decision, in order (whether or not they're switched on). */
+export function applicableSteps(d: Decision): StepId[] {
   const acted = opponentHasActed(d);
   const facing = d.node.toCall > 0;
   const canBet = betIndex(d.node) >= 0;
@@ -124,9 +146,8 @@ export function applicableSteps(d: Decision, enabled: ReadonlySet<StepId>): Step
     callOnPotOdds: facing,
     evCall: facing,
     evBet: canBet,
-    act: true,
   };
-  return STEPS.filter((s) => applies[s.id] && (s.required || enabled.has(s.id))).map((s) => s.id);
+  return STEPS.filter((s) => applies[s.id]).map((s) => s.id);
 }
 
 /** Equity against a range, broken down by rank (suits merged). */
