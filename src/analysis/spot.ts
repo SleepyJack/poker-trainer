@@ -77,26 +77,36 @@ export function rangeByRank(game: Game, rangeEntries: RangeEntry[]): { label: st
 }
 
 /**
- * Showdown equity: the hero's share of the pot if both players checked
- * down from here, averaged over the opponent's range and the cards to come.
- * Ties count as half.
+ * The hero's share of the pot against one specific opponent hand if the hand
+ * were checked down from here: averaged over the board cards still to come,
+ * ties counting as half.
  */
-export function equityVsRange(game: Game, heroHand: number, board: readonly number[], rangeEntries: RangeEntry[]): number {
+export function equityAgainstHand(game: Game, heroHand: number, board: readonly number[], oppHand: number): number {
   const toCome = game.config.streets.reduce((s, st) => s + st.boardCards, 0) - board.length;
-  let equity = 0;
-  for (const { hand, weight } of rangeEntries) {
-    const dead = new Set([...game.hands[heroHand], ...game.hands[hand], ...board]);
-    const live = range(game.deckSize).filter((c) => !dead.has(c));
-    const runouts = toCome > 0 ? combinations(live, toCome) : [[]];
-    let share = 0;
-    for (const runout of runouts) {
-      const scores = game.scoresOnBoard([...board, ...runout]);
-      const d = scores[heroHand] - scores[hand];
-      share += d > 0 ? 1 : d === 0 ? 0.5 : 0;
-    }
-    equity += weight * (share / runouts.length);
+  const dead = new Set([...game.hands[heroHand], ...game.hands[oppHand], ...board]);
+  const live = range(game.deckSize).filter((c) => !dead.has(c));
+  const runouts = toCome > 0 ? combinations(live, toCome) : [[]];
+  let share = 0;
+  for (const runout of runouts) {
+    const scores = game.scoresOnBoard([...board, ...runout]);
+    const d = scores[heroHand] - scores[oppHand];
+    share += d > 0 ? 1 : d === 0 ? 0.5 : 0;
   }
-  return equity;
+  return share / runouts.length;
+}
+
+/** Showdown equity against a weighted range (weights summing to 1). */
+export function equityVsRange(game: Game, heroHand: number, board: readonly number[], rangeEntries: RangeEntry[]): number {
+  return rangeEntries.reduce((sum, e) => sum + e.weight * equityAgainstHand(game, heroHand, board, e.hand), 0);
+}
+
+/** Every hand the opponent could hold, equally likely (what you know with no reads at all). */
+export function uniformRange(game: Game, heroHand: number, board: readonly number[]): RangeEntry[] {
+  const hands: number[] = [];
+  for (let h = 0; h < game.numHands; h++) {
+    if (!game.handsOverlap(h, heroHand) && !game.handTouchesCards(h, board)) hands.push(h);
+  }
+  return hands.map((h) => ({ hand: h, label: game.handLabel(h), weight: 1 / hands.length }));
 }
 
 export interface PotOdds {

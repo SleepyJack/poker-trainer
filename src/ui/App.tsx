@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { PRESETS } from "../core/presets";
-import { Quiz } from "./Quiz";
+import { Play } from "./Play";
 import { Rules } from "./Rules";
 import { StrategyExplorer } from "./StrategyExplorer";
 import { useSolvedGame } from "./useSolvedGame";
 
-type Tab = "quiz" | "strategy" | "rules";
+type Tab = "play" | "strategy" | "rules";
 
 export function App() {
   const [presetId, setPresetId] = useState(PRESETS[0].id);
-  const [tab, setTab] = useState<Tab>("quiz");
+  const [tab, setTab] = useState<Tab>("play");
   const config = PRESETS.find((p) => p.id === presetId)!;
   const state = useSolvedGame(config);
 
@@ -25,9 +25,9 @@ export function App() {
           ))}
         </select>
         <nav>
-          {(["quiz", "strategy", "rules"] as Tab[]).map((t) => (
+          {(["play", "strategy", "rules"] as Tab[]).map((t) => (
             <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-              {t === "quiz" ? "Quiz" : t === "strategy" ? "Strategy" : "Rules"}
+              {t === "play" ? "Play" : t === "strategy" ? "Strategy" : "Rules"}
             </button>
           ))}
         </nav>
@@ -46,8 +46,8 @@ export function App() {
         )}
         {state.status === "error" && <div className="panel error">Solver error: {state.message}</div>}
         {state.status === "ready" &&
-          (tab === "quiz" ? (
-            <Quiz key={config.id} solved={state.solved} />
+          (tab === "play" ? (
+            <Play key={config.id} solved={state.solved} />
           ) : tab === "strategy" ? (
             <StrategyExplorer key={config.id} solved={state.solved} />
           ) : (

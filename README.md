@@ -6,7 +6,7 @@ The starting games are **Leduc hold'em** (6 cards, one private card, one board c
 
 ## What's in it
 
-- **Quiz**: you're dealt into a spot reached by solver-vs-solver play and pick an action. You get graded by how much EV the choice gives up, with the pot-odds math, your equity against the opponent's range, and the solver's own mix.
+- **Play**: heads-up hands against the solver, with chip stacks and alternating positions. Before each of your actions you can go through training steps (equity, the opponent's range, pot odds, odds you'd give, bluff break-even, call-or-fold on pot odds, EV of calling, EV of betting), entering your estimate before the true value is revealed. You can carry your own estimates into later steps to see where they lead. Each step can be switched on or off; the action itself is always compared with the solver.
 - **Strategy**: walk the game tree and see what the solver does with every hand at every point.
 - **Rules**: the game's structure, hand rankings with their probabilities, and the solution's game value and exploitability.
 
@@ -18,7 +18,7 @@ Every game is a `GameConfig` (`src/core/config.ts`): ranks, suits, hole cards, b
 src/core/      config, deck, hand evaluator, public game tree       (no UI)
 src/solver/    vectorized CFR+, best response, exploitability
 src/analysis/  ranges, equity, pot odds, per-action EV at a spot
-src/trainer/   quiz spot generation and grading
+src/trainer/   heads-up play (match.ts) and the training steps (steps.ts)
 src/worker/    runs the solver off the main thread
 src/ui/        React front end
 ```
