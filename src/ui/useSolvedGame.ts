@@ -4,6 +4,8 @@ import { Game } from "../core/game";
 import { buildTree, Tree } from "../core/tree";
 import { SolveStats, Strategy } from "../solver/cfr";
 import { SolveMessage } from "../worker/protocol";
+import { PRESETS } from "../core/presets";
+import precomputed from "virtual:solutions";
 
 export interface SolvedGame {
   game: Game;
@@ -19,14 +21,30 @@ export type SolveState =
 
 const cache = new Map<string, SolvedGame>();
 
+/** Presets come solved with the site; other games are solved in a worker. */
+function precomputedSolution(config: GameConfig): SolvedGame | null {
+  const saved = precomputed[config.id];
+  if (!saved || !PRESETS.includes(config)) return null;
+  const game = new Game(config);
+  return { game, tree: buildTree(game), strategy: saved.strategy.map((row) => Float64Array.from(row)), stats: saved.stats };
+}
+
+function cached(config: GameConfig): SolvedGame | undefined {
+  if (!cache.has(config.id)) {
+    const solved = precomputedSolution(config);
+    if (solved) cache.set(config.id, solved);
+  }
+  return cache.get(config.id);
+}
+
 export function useSolvedGame(config: GameConfig): SolveState {
   const [state, setState] = useState<SolveState>(() => {
-    const hit = cache.get(config.id);
+    const hit = cached(config);
     return hit ? { status: "ready", solved: hit } : { status: "solving", progress: null };
   });
 
   useEffect(() => {
-    const hit = cache.get(config.id);
+    const hit = cached(config);
     if (hit) {
       setState({ status: "ready", solved: hit });
       return;
@@ -49,5 +67,11 @@ export function useSolvedGame(config: GameConfig): SolveState {
     return () => worker.terminate();
   }, [config]);
 
+  // Right after the config changes, `state` can still hold the previous game
+  // until the effect above runs. Never hand that to the views.
+  if (state.status === "ready" && state.solved.game.config !== config) {
+    const hit = cached(config);
+    return hit ? { status: "ready", solved: hit } : { status: "solving", progress: null };
+  }
   return state;
 }

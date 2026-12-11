@@ -2,7 +2,7 @@
 
 Learn poker concepts (pot odds, equity, ranges, bluffing frequencies) on games small enough to reason about by hand, with every answer checked against an exact equilibrium solution.
 
-The starting games are **Leduc hold'em** (6 cards, one private card, one board card, two betting rounds) and **Kuhn poker** (3 cards, no board). Both are solved in the browser in about a second.
+The starting games are **Leduc hold'em** (6 cards, one private card, one board card, two betting rounds) and **Kuhn poker** (3 cards, no board). Both are solved when the site is built, so the page starts instantly.
 
 ## What's in it
 
@@ -19,12 +19,14 @@ src/core/      config, deck, hand evaluator, public game tree       (no UI)
 src/solver/    vectorized CFR+, best response, exploitability
 src/analysis/  ranges, equity, pot odds, per-action EV at a spot
 src/trainer/   heads-up play (match.ts) and the training steps (steps.ts)
-src/worker/    runs the solver off the main thread
+src/worker/    runs the solver off the main thread (for games that aren't presets)
+build/         Vite plugin that solves the presets at build time
 src/ui/        React front end
 ```
 
 - **Hand ranking** is by rarity in the configured deck (rarer hands win), so odd decks get sensible rankings automatically.
 - **The solver** runs CFR+ on the *public* tree, handling all private hands at once as vectors. Showdowns are O(H log H) with exact card removal for 1- and 2-card hands.
+- **Precomputed presets**: `build/precomputedSolutions.ts` solves every preset during `npm run build` (and when the dev server starts) and bundles the strategies, so they always match the current code and nothing generated is committed.
 - **Correctness**: tests check that Kuhn solves to its known value of −1/18 and Leduc to −0.0856, both matching OpenSpiel's CFR+, and that the fast showdown code matches a brute-force version.
 
 ## Development
