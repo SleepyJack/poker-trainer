@@ -6,6 +6,7 @@ import { SolveStats, Strategy } from "../solver/cfr";
 import { SolveMessage } from "../worker/protocol";
 import { PRESETS } from "../core/presets";
 import precomputed from "virtual:solutions";
+import { decodeStrategy } from "../solver/encoding";
 
 export interface SolvedGame {
   game: Game;
@@ -26,7 +27,8 @@ function precomputedSolution(config: GameConfig): SolvedGame | null {
   const saved = precomputed[config.id];
   if (!saved || !PRESETS.includes(config)) return null;
   const game = new Game(config);
-  return { game, tree: buildTree(game), strategy: saved.strategy.map((row) => Float64Array.from(row)), stats: saved.stats };
+  const tree = buildTree(game);
+  return { game, tree, strategy: decodeStrategy(saved.strategy, tree, game.numHands), stats: saved.stats };
 }
 
 function cached(config: GameConfig): SolvedGame | undefined {

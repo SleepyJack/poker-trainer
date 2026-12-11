@@ -47,11 +47,13 @@ export const STEPS: StepInfo[] = [
   { id: "evBet", title: "EV of betting or raising", defaultOn: false },
 ];
 
-/** The question for a step, with this decision's numbers filled in. */
-export function stepPrompt(id: StepId, t: Truths): string {
-  const verb = t.toCall > 0 ? "raise" : "bet";
-  const bet = t.betAmount ?? 0;
-  const putIn = t.toCall > 0 ? `raise, putting in ${bet} chips (${t.toCall} to call plus ${bet - t.toCall} more)` : `bet ${bet}`;
+/** Steps whose answer depends on which bet size the player picks. */
+export const SIZING_STEPS: StepId[] = ["oddsGiven", "bluffBreakeven", "evBet"];
+
+/** The question for a step, with this decision's numbers (and the chosen bet, if any) filled in. */
+export function stepPrompt(id: StepId, t: Truths, bet?: BetTruth): string {
+  const amount = bet?.amount ?? 0;
+  const putIn = t.toCall > 0 ? `raise ${amount - t.toCall}, putting in ${amount} chips (${t.toCall} to call plus ${amount - t.toCall} more)` : `bet ${amount}`;
   switch (id) {
     case "equityRandom":
       return "If every card they could hold were equally likely, what's your equity?";
@@ -70,7 +72,7 @@ export function stepPrompt(id: StepId, t: Truths): string {
     case "evCall":
       return `How many chips is calling ${t.toCall} worth, compared with folding, if there's no more betting?`;
     case "evBet":
-      return `If you ${verb === "raise" ? putIn : `bet ${bet}`}: how often will they fold, and what's it worth compared with giving up now?`;
+      return `If you ${putIn}: how often will they fold, and what's it worth compared with giving up now?`;
   }
 }
 
@@ -109,43 +111,54 @@ export interface Truths {
   pot: number;
   toCall: number;
   potOdds: number | null;
-  /** Chips the hero puts in by betting or raising (call part included). */
-  betAmount: number | null;
-  oddsGiven: number | null;
-  bluffBreakeven: number | null;
-  /** How often the opponent folds to the hero's bet or raise, under the solver's strategy. */
-  foldFrequency: number | null;
-  /** Whether the opponent can re-raise a bet (then the EV formula treats a raise as a call). */
-  opponentCanRaise: boolean;
+  /** The bet or raise sizes available, smallest first (empty if betting is capped). */
+  bets: BetTruth[];
   /** Solver EVs per action, for the whole hand. */
   actions: ActionAnalysis[];
-  /** Solver EV of calling / betting relative to folding (or giving up) now. */
+  /** Solver EV of calling relative to folding now. */
   solverEvCall: number | null;
-  solverEvBet: number | null;
+}
+
+/** The numbers for one bet or raise size. */
+export interface BetTruth {
+  /** Index of this bet in the decision node's actions. */
+  actionIndex: number;
+  /** Chips the hero puts in (call part included). */
+  amount: number;
+  /** E.g. "½ pot", or "" for fixed-limit games. */
+  sizeLabel: string;
+  oddsGiven: number;
+  bluffBreakeven: number;
+  /** How often the opponent folds to it, under the solver's strategy. */
+  foldFrequency: number;
+  /** Whether the opponent can re-raise it (then the EV formula treats a raise as a call). */
+  opponentCanRaise: boolean;
+  /** Solver EV of making this bet relative to giving up now. */
+  solverEv: number;
 }
 
 export function opponentHasActed(d: Decision): boolean {
   return pathFromRoot(d.node).some((n) => n.kind === "decision" && n.player !== d.hero && n !== d.node);
 }
 
-const betIndex = (node: DecisionNode) => node.actions.findIndex((a) => a.code === "b");
+const canBet = (node: DecisionNode) => node.actions.some((a) => a.code === "b");
 const callIndex = (node: DecisionNode) => node.actions.findIndex((a) => a.code === "c");
 
 /** The steps that apply at this decision, in order (whether or not they're switched on). */
 export function applicableSteps(d: Decision): StepId[] {
   const acted = opponentHasActed(d);
   const facing = d.node.toCall > 0;
-  const canBet = betIndex(d.node) >= 0;
+  const bets = canBet(d.node);
   const applies: Record<StepId, boolean> = {
     equityRandom: true,
     range: acted,
     equityRange: acted,
     potOdds: facing,
-    oddsGiven: canBet,
-    bluffBreakeven: canBet,
+    oddsGiven: bets,
+    bluffBreakeven: bets,
     callOnPotOdds: facing,
     evCall: facing,
-    evBet: canBet,
+    evBet: bets,
   };
   return STEPS.filter((s) => applies[s.id]).map((s) => s.id);
 }
@@ -223,29 +236,39 @@ export function computeTruths(d: Decision): Truths {
   const actions = actionAnalysis(game, spot, strategy);
   const foldEv = -node.committed[hero];
 
-  const b = betIndex(node);
-  const betAmount = b >= 0 ? node.actions[b].amount : null;
-  let foldFrequency: number | null = null;
-  let opponentCanRaise = false;
-  if (b >= 0) {
-    const reply = node.children[b];
+  const villain = (1 - hero) as 0 | 1;
+  const villainReach = reachProbabilities(game, node, strategy)[villain];
+  const bets: BetTruth[] = [];
+  node.actions.forEach((action, actionIndex) => {
+    if (action.code !== "b") return;
+    let foldFrequency = 0;
+    let opponentCanRaise = false;
+    const reply = node.children[actionIndex];
     if (reply.kind === "decision") {
-      const villain = (1 - hero) as 0 | 1;
-      const reach = reachProbabilities(game, node, strategy)[villain];
       const A = reply.actions.length;
-      const f = reply.actions.findIndex((a) => a.code === "f");
+      const f = reply.actions.findIndex((x) => x.code === "f");
       const sigma = strategy[reply.decisionIndex];
       let total = 0;
       let folds = 0;
       for (let h = 0; h < game.numHands; h++) {
-        if (reach[h] === 0 || game.handsOverlap(h, heroHand)) continue;
-        total += reach[h];
-        folds += reach[h] * sigma[h * A + f];
+        if (villainReach[h] === 0 || game.handsOverlap(h, heroHand)) continue;
+        total += villainReach[h];
+        folds += villainReach[h] * sigma[h * A + f];
       }
       foldFrequency = total > 0 ? folds / total : 0;
-      opponentCanRaise = reply.actions.some((a) => a.code === "b");
+      opponentCanRaise = reply.actions.some((x) => x.code === "b");
     }
-  }
+    bets.push({
+      actionIndex,
+      amount: action.amount,
+      sizeLabel: action.sizeLabel ?? "",
+      oddsGiven: oddsGivenFormula(pot, toCall, action.amount),
+      bluffBreakeven: bluffBreakevenFormula(pot, action.amount),
+      foldFrequency,
+      opponentCanRaise,
+      solverEv: actions[actionIndex].ev - foldEv,
+    });
+  });
   const c = callIndex(node);
   return {
     equityRandom,
@@ -253,14 +276,9 @@ export function computeTruths(d: Decision): Truths {
     pot,
     toCall,
     potOdds: toCall > 0 ? potOddsFormula(pot, toCall) : null,
-    betAmount,
-    oddsGiven: betAmount !== null ? oddsGivenFormula(pot, toCall, betAmount) : null,
-    bluffBreakeven: betAmount !== null ? bluffBreakevenFormula(pot, betAmount) : null,
-    foldFrequency,
-    opponentCanRaise,
+    bets,
     actions,
     solverEvCall: toCall > 0 ? actions[c].ev - foldEv : null,
-    solverEvBet: b >= 0 ? actions[b].ev - foldEv : null,
   };
 }
 

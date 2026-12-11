@@ -1,16 +1,37 @@
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Plugin } from "vite";
 import { Game } from "../src/core/game";
 import { PRESETS } from "../src/core/presets";
-import { solve } from "../src/solver/cfr";
+import { evaluateStrategy, solve } from "../src/solver/cfr";
+import { decodeStrategy, encodeStrategy } from "../src/solver/encoding";
 
 const MODULE_ID = "virtual:solutions";
 const RESOLVED_ID = "\0" + MODULE_ID;
+const ROOT = join(import.meta.dirname, "..");
+const CACHE_DIR = join(ROOT, "node_modules", ".cache", "poker-trainer");
+
+/** Solver accuracy per preset, in chips per hand; bigger games get a looser target to keep builds quick. */
+const TARGET: Record<string, number> = { broadway: 0.001 };
+
+/** Hash of everything a solution depends on: the solver and game code, and the config. */
+function sourceHash(config: object): string {
+  const hash = createHash("sha256");
+  for (const dir of ["src/core", "src/solver", "build"]) {
+    for (const f of readdirSync(join(ROOT, dir)).sort()) {
+      if (f.endsWith(".ts") && !f.endsWith(".test.ts")) hash.update(f).update(readFileSync(join(ROOT, dir, f)));
+    }
+  }
+  return hash.update(JSON.stringify(config)).digest("hex").slice(0, 16);
+}
 
 /**
- * Solves every preset game when the site is built (or the dev server starts)
- * and bundles the strategies as the module "virtual:solutions", so the page
- * doesn't have to solve them on load. Generated from the current code on
- * every build, so it can't go stale.
+ * Solves every preset when the site is built (or the dev server starts) and
+ * bundles the strategies as the module "virtual:solutions", so the page
+ * doesn't have to solve them on load. Results are cached on disk under
+ * node_modules/.cache, keyed on the code they depend on, so they never go
+ * stale and the dev server only re-solves after a relevant change.
  */
 export function precomputedSolutions(): Plugin {
   return {
@@ -22,14 +43,27 @@ export function precomputedSolutions(): Plugin {
       if (id !== RESOLVED_ID) return undefined;
       const solutions: Record<string, unknown> = {};
       for (const config of PRESETS) {
+        const cacheFile = join(CACHE_DIR, `${config.id}-${sourceHash(config)}.json`);
+        if (existsSync(cacheFile)) {
+          solutions[config.id] = JSON.parse(readFileSync(cacheFile, "utf8"));
+          this.info(`${config.id}: using cached solution`);
+          continue;
+        }
         const start = Date.now();
-        const { strategy, stats } = solve(new Game(config));
-        // Six decimal places is far more precision than the trainer shows, and keeps the bundle small.
-        solutions[config.id] = {
-          stats,
-          strategy: strategy.map((row) => Array.from(row, (p) => Math.round(p * 1e6) / 1e6)),
-        };
-        this.info?.(`solved ${config.id} in ${Date.now() - start} ms (exploitability ${stats.exploitability.toFixed(5)})`);
+        const game = new Game(config);
+        const { solver, strategy, stats } = solve(game, { targetExploitability: TARGET[config.id], checkEvery: 250 });
+        const tree = solver.tree;
+        const encoded = encodeStrategy(game, tree, strategy);
+        // Report the accuracy of what's actually shipped, after rounding.
+        const shipped = { ...stats, ...evaluateStrategy(game, tree, decodeStrategy(encoded, tree, game.numHands)) };
+        const solution = { stats: shipped, strategy: encoded };
+        mkdirSync(CACHE_DIR, { recursive: true });
+        writeFileSync(cacheFile, JSON.stringify(solution));
+        solutions[config.id] = solution;
+        this.info(
+          `${config.id}: solved in ${Date.now() - start} ms, ${stats.iterations} iterations, ` +
+            `exploitability ${stats.exploitability.toFixed(5)} (${shipped.exploitability.toFixed(5)} after encoding)`,
+        );
       }
       return `export default ${JSON.stringify(solutions)};`;
     },

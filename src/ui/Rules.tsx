@@ -18,11 +18,17 @@ export function Rules({ solved }: { solved: SolvedGame }) {
         {cfg.streets.map((s, i) => (
           <li key={i}>
             Round {i + 1}: {s.boardCards > 0 ? `${s.boardCards} board card${s.boardCards > 1 ? "s" : ""} dealt, then b` : "B"}
-            etting with bets of {s.betSize}
+            etting with {s.sizes ? `bets and raises of ${s.sizes.map((x) => (x === "min" ? "min" : x === 0.5 ? "½ pot" : x === 1 ? "pot" : `${x}× pot`)).join(", ")}` : `bets of ${s.betSize}`}
             {s.maxBets > 1 ? `, at most ${s.maxBets} bets (a bet and ${s.maxBets - 1} raise${s.maxBets > 2 ? "s" : ""})` : ", no raises"}.
           </li>
         ))}
         <li>Player 1 acts first in every round.</li>
+        {cfg.streets.some((s) => s.sizes) && (
+          <li>
+            A min bet is {cfg.ante} chip{cfg.ante > 1 ? "s" : ""}; a min raise matches the size of the bet or raise before it. Pot-sized bets are measured
+            against the pot after calling. Sizes that come to the same number of chips are merged.
+          </li>
+        )}
       </ul>
       <h3>Hand rankings</h3>
       <p className="muted">Your hand is your private card{cfg.holeCards > 1 ? "s" : ""} plus the board. Rarer hands rank higher.</p>

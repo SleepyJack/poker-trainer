@@ -26,9 +26,15 @@ export interface Match {
   handsPlayed: number;
 }
 
-/** The most a player can put in during one hand: ante plus every allowed bet. */
-export function maxRisk(game: Game): number {
-  return game.config.ante + game.config.streets.reduce((s, st) => s + st.betSize * st.maxBets, 0);
+/** The most a player can put in during one hand. */
+export function maxRisk(tree: Tree): number {
+  let max = 0;
+  const walk = (n: GameNode) => {
+    if (n.kind === "terminal") max = Math.max(max, n.committed[0], n.committed[1]);
+    else n.children.forEach(walk);
+  };
+  walk(tree.root);
+  return max;
 }
 
 export function newMatch(startingStack = 100): Match {
@@ -36,8 +42,8 @@ export function newMatch(startingStack = 100): Match {
 }
 
 /** The match is over once either stack can't cover a full hand. */
-export function matchOver(game: Game, match: Match): boolean {
-  return Math.min(...match.stacks) < maxRisk(game);
+export function matchOver(tree: Tree, match: Match): boolean {
+  return Math.min(...match.stacks) < maxRisk(tree);
 }
 
 export function dealHand(game: Game, tree: Tree, match: Match, rng: () => number): Hand {

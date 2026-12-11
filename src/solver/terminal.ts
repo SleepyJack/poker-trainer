@@ -11,38 +11,69 @@ import { TerminalNode } from "../core/tree";
  *
  * Card removal is handled by inclusion–exclusion over per-card sums, which is
  * exact for 1- and 2-card hands.
+ *
+ * These run millions of times per solve, so they write into a caller-supplied
+ * buffer and use flat arrays rather than allocating.
  */
-export function terminalValues(game: Game, node: TerminalNode, i: 0 | 1, reachOpp: Float64Array): Float64Array {
-  return node.folder === null
-    ? showdownValues(game, node, reachOpp)
-    : foldValues(game, node, i, reachOpp);
+export function terminalValues(
+  game: Game,
+  node: TerminalNode,
+  i: 0 | 1,
+  reachOpp: Float64Array,
+  out: Float64Array = new Float64Array(game.numHands),
+): Float64Array {
+  const s = scratchFor(game);
+  return node.folder === null ? showdownValues(game, s, node, reachOpp, out) : foldValues(game, s, node, i, reachOpp, out);
 }
 
-function perCardSums(game: Game, reach: Float64Array): Float64Array {
-  const sums = new Float64Array(game.deckSize);
-  for (let h = 0; h < game.numHands; h++) {
-    const r = reach[h];
-    if (r !== 0) for (const c of game.hands[h]) sums[c] += r;
+interface Scratch {
+  cardSums: Float64Array;
+  /** First and second card of each hand (second is -1 for 1-card hands). */
+  card0: Int32Array;
+  card1: Int32Array;
+  orders: Map<string, ShowdownOrder>;
+  nodeOrders: WeakMap<TerminalNode, ShowdownOrder>;
+}
+
+const scratchByGame = new WeakMap<Game, Scratch>();
+
+function scratchFor(game: Game): Scratch {
+  let s = scratchByGame.get(game);
+  if (!s) {
+    const H = game.numHands;
+    s = {
+      cardSums: new Float64Array(game.deckSize),
+      card0: Int32Array.from(game.hands, (h) => h[0]),
+      card1: Int32Array.from({ length: H }, (_, i) => (game.hands[i].length > 1 ? game.hands[i][1] : -1)),
+      orders: new Map(),
+      nodeOrders: new WeakMap(),
+    };
+    scratchByGame.set(game, s);
   }
-  return sums;
+  return s;
 }
 
-function foldValues(game: Game, node: TerminalNode, i: 0 | 1, reachOpp: Float64Array): Float64Array {
+function foldValues(game: Game, s: Scratch, node: TerminalNode, i: 0 | 1, reachOpp: Float64Array, out: Float64Array): Float64Array {
+  const H = game.numHands;
   const folder = node.folder!;
   const payoff = folder === i ? -node.committed[i] : node.committed[folder];
+  const { cardSums, card0, card1 } = s;
+  cardSums.fill(0);
   let total = 0;
-  for (let h = 0; h < game.numHands; h++) total += reachOpp[h];
-  const cardSums = perCardSums(game, reachOpp);
-  const twoCards = game.config.holeCards === 2;
-  const v = new Float64Array(game.numHands);
-  for (let h = 0; h < game.numHands; h++) {
-    let compatible = total;
-    for (const c of game.hands[h]) compatible -= cardSums[c];
-    // A 2-card hand identical to h was subtracted twice above.
-    if (twoCards) compatible += reachOpp[h];
-    v[h] = payoff * compatible;
+  for (let h = 0; h < H; h++) {
+    const r = reachOpp[h];
+    if (r === 0) continue;
+    total += r;
+    cardSums[card0[h]] += r;
+    if (card1[h] >= 0) cardSums[card1[h]] += r;
   }
-  return v;
+  for (let h = 0; h < H; h++) {
+    let compatible = total - cardSums[card0[h]];
+    // A 2-card hand identical to h was subtracted twice.
+    if (card1[h] >= 0) compatible += reachOpp[h] - cardSums[card1[h]];
+    out[h] = payoff * compatible;
+  }
+  return out;
 }
 
 interface ShowdownOrder {
@@ -52,15 +83,13 @@ interface ShowdownOrder {
   groupStarts: Int32Array;
 }
 
-const orderCache = new WeakMap<Game, Map<string, ShowdownOrder>>();
-
-function showdownOrder(game: Game, board: readonly number[]): ShowdownOrder {
-  let cache = orderCache.get(game);
-  if (!cache) orderCache.set(game, (cache = new Map()));
-  const key = [...board].sort((a, b) => a - b).join(",");
-  let result = cache.get(key);
+function showdownOrder(game: Game, s: Scratch, node: TerminalNode): ShowdownOrder {
+  let result = s.nodeOrders.get(node);
+  if (result) return result;
+  const key = [...node.board].sort((a, b) => a - b).join(",");
+  result = s.orders.get(key);
   if (!result) {
-    const scores = game.scoresOnBoard(board);
+    const scores = game.scoresOnBoard(node.board);
     const hands: number[] = [];
     for (let h = 0; h < game.numHands; h++) if (!Number.isNaN(scores[h])) hands.push(h);
     hands.sort((a, b) => scores[a] - scores[b]);
@@ -70,51 +99,57 @@ function showdownOrder(game: Game, board: readonly number[]): ShowdownOrder {
     });
     starts.push(hands.length);
     result = { order: Int32Array.from(hands), groupStarts: Int32Array.from(starts) };
-    cache.set(key, result);
+    s.orders.set(key, result);
   }
+  s.nodeOrders.set(node, result);
   return result;
 }
 
-function showdownValues(game: Game, node: TerminalNode, reachOpp: Float64Array): Float64Array {
+function showdownValues(game: Game, s: Scratch, node: TerminalNode, reachOpp: Float64Array, out: Float64Array): Float64Array {
   const stake = node.committed[0]; // equal for both players at showdown
-  const { order, groupStarts } = showdownOrder(game, node.board);
-  const v = new Float64Array(game.numHands);
-  const cardSums = new Float64Array(game.deckSize);
+  const { order, groupStarts } = showdownOrder(game, s, node);
+  const { cardSums, card0, card1 } = s;
   const groups = groupStarts.length - 1;
+  out.fill(0);
 
   // Pass 1, weakest to strongest: add the reach of every weaker compatible hand.
   let below = 0;
   cardSums.fill(0);
   for (let g = 0; g < groups; g++) {
-    for (let k = groupStarts[g]; k < groupStarts[g + 1]; k++) {
+    const start = groupStarts[g];
+    const end = groupStarts[g + 1];
+    for (let k = start; k < end; k++) {
       const h = order[k];
-      let w = below;
-      for (const c of game.hands[h]) w -= cardSums[c];
-      v[h] = w;
+      out[h] = below - cardSums[card0[h]] - (card1[h] >= 0 ? cardSums[card1[h]] : 0);
     }
-    for (let k = groupStarts[g]; k < groupStarts[g + 1]; k++) {
+    for (let k = start; k < end; k++) {
       const h = order[k];
-      below += reachOpp[h];
-      for (const c of game.hands[h]) cardSums[c] += reachOpp[h];
+      const r = reachOpp[h];
+      below += r;
+      cardSums[card0[h]] += r;
+      if (card1[h] >= 0) cardSums[card1[h]] += r;
     }
   }
   // Pass 2, strongest to weakest: subtract the reach of every stronger compatible hand.
   let above = 0;
   cardSums.fill(0);
   for (let g = groups - 1; g >= 0; g--) {
-    for (let k = groupStarts[g]; k < groupStarts[g + 1]; k++) {
+    const start = groupStarts[g];
+    const end = groupStarts[g + 1];
+    for (let k = start; k < end; k++) {
       const h = order[k];
-      let l = above;
-      for (const c of game.hands[h]) l -= cardSums[c];
-      v[h] = (v[h] - l) * stake;
+      const l = above - cardSums[card0[h]] - (card1[h] >= 0 ? cardSums[card1[h]] : 0);
+      out[h] = (out[h] - l) * stake;
     }
-    for (let k = groupStarts[g]; k < groupStarts[g + 1]; k++) {
+    for (let k = start; k < end; k++) {
       const h = order[k];
-      above += reachOpp[h];
-      for (const c of game.hands[h]) cardSums[c] += reachOpp[h];
+      const r = reachOpp[h];
+      above += r;
+      cardSums[card0[h]] += r;
+      if (card1[h] >= 0) cardSums[card1[h]] += r;
     }
   }
-  return v;
+  return out;
 }
 
 /** Straightforward O(H²) version, used to test the fast one. */

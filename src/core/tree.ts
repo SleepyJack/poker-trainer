@@ -1,5 +1,5 @@
 import { choose, combinations, range } from "./cards";
-import { GameConfig } from "./config";
+import { BetSize, GameConfig, StreetConfig } from "./config";
 import { Game } from "./game";
 
 /**
@@ -17,6 +17,27 @@ export interface Action {
   /** Chips the actor adds to the pot with this action. */
   amount: number;
   label: string;
+  /** For bets and raises: the size names this amount came from, e.g. "½ pot". */
+  sizeLabel?: string;
+}
+
+const SIZE_NAMES: Record<string, string> = { min: "min", "0.5": "½ pot", "1": "pot" };
+const sizeName = (size: BetSize) => SIZE_NAMES[String(size)] ?? `${size}× pot`;
+
+/**
+ * The bets or raises available, as [chips added on top of any call, size names].
+ * Pot fractions are of the pot after calling, which heads-up is always even.
+ */
+export function betOptions(street: StreetConfig, committed: [number, number], me: 0 | 1, lastIncrement: number, minBet: number): [number, string][] {
+  if (!street.sizes) return [[street.betSize!, ""]];
+  const opp = 1 - me;
+  const potAfterCall = 2 * committed[opp];
+  const byAmount = new Map<number, string[]>();
+  for (const size of street.sizes) {
+    const inc = size === "min" ? Math.max(lastIncrement, minBet) : Math.max(minBet, Math.round(size * potAfterCall));
+    byAmount.set(inc, [...(byAmount.get(inc) ?? []), sizeName(size)]);
+  }
+  return [...byAmount.entries()].sort((a, b) => a[0] - b[0]).map(([inc, names]) => [inc, names.join(" / ")]);
 }
 
 interface NodeBase {
@@ -77,6 +98,8 @@ interface BettingState {
   betsThisStreet: number;
   actionsThisStreet: number;
   toAct: 0 | 1;
+  /** Size of the last bet or raise on this street, on top of the call (for min-raises). */
+  lastIncrement: number;
 }
 
 export function buildTree(game: Game): Tree {
@@ -111,6 +134,7 @@ export function buildTree(game: Game): Tree {
         betsThisStreet: 0,
         actionsThisStreet: 0,
         toAct: 0,
+        lastIncrement: 0,
       });
     }
     const remaining = range(game.deckSize).filter((c) => !board.includes(c));
@@ -135,6 +159,7 @@ export function buildTree(game: Game): Tree {
           betsThisStreet: 0,
           actionsThisStreet: 0,
           toAct: 0,
+          lastIncrement: 0,
         }),
       );
     });
@@ -156,13 +181,17 @@ export function buildTree(game: Game): Tree {
     if (toCall > 0) {
       actions.push({ code: "f", amount: 0, label: "Fold" });
       actions.push({ code: "c", amount: toCall, label: `Call ${toCall}` });
-      if (s.betsThisStreet < street.maxBets) {
-        actions.push({ code: "b", amount: toCall + street.betSize, label: `Raise ${street.betSize}` });
-      }
     } else {
       actions.push({ code: "c", amount: 0, label: "Check" });
-      if (s.betsThisStreet < street.maxBets) {
-        actions.push({ code: "b", amount: street.betSize, label: `Bet ${street.betSize}` });
+    }
+    if (s.betsThisStreet < street.maxBets) {
+      for (const [inc, sizeLabel] of betOptions(street, s.committed, me, s.lastIncrement, cfg.ante)) {
+        actions.push({
+          code: "b",
+          amount: toCall + inc,
+          label: toCall > 0 ? `Raise ${inc}` : `Bet ${inc}`,
+          ...(sizeLabel ? { sizeLabel } : {}),
+        });
       }
     }
     const node: DecisionNode = {
@@ -197,6 +226,7 @@ export function buildTree(game: Game): Tree {
           betsThisStreet: s.betsThisStreet + (action.code === "b" ? 1 : 0),
           actionsThisStreet: s.actionsThisStreet + 1,
           toAct: opp,
+          lastIncrement: action.code === "b" ? action.amount - toCall : s.lastIncrement,
         });
       }
       node.children.push(child);
@@ -209,25 +239,29 @@ export function buildTree(game: Game): Tree {
   return { root, decisionNodes, nodeCount: nextId };
 }
 
-/** Counts nodes without building the tree, to warn before an expensive solve. */
+/**
+ * Counts decision nodes without building the tree, to warn before an expensive
+ * solve. Exact for fixed bet sizes; an upper bound when sizes can merge.
+ */
 export function estimateTreeSize(cfg: GameConfig): { decisionNodes: number; boards: number } {
   const deck = cfg.ranks.length * cfg.suits;
   // Betting sequences on a street: returns [decision nodes, sequences that continue].
-  const streetShape = (maxBets: number): [number, number] => {
+  const streetShape = (maxBets: number, k: number): [number, number] => {
     let decisions = 0;
     let continuing = 0;
-    const rec = (bets: number, actions: number, facing: boolean) => {
-      decisions++;
+    // `w` = number of betting sequences reaching this state (k bet sizes each time).
+    const rec = (bets: number, actions: number, facing: boolean, w: number) => {
+      decisions += w;
       if (facing) {
-        continuing++; // call
-        if (bets < maxBets) rec(bets + 1, actions + 1, true);
+        continuing += w; // call
+        if (bets < maxBets) rec(bets + 1, actions + 1, true, w * k);
       } else {
-        if (actions > 0) continuing++;
-        else rec(bets, actions + 1, false);
-        if (bets < maxBets) rec(bets + 1, actions + 1, true);
+        if (actions > 0) continuing += w;
+        else rec(bets, actions + 1, false, w);
+        if (bets < maxBets) rec(bets + 1, actions + 1, true, w * k);
       }
     };
-    rec(0, 0, false);
+    rec(0, 0, false, 1);
     return [decisions, continuing];
   };
   let paths = 1; // public paths reaching the start of the current street
@@ -241,7 +275,7 @@ export function estimateTreeSize(cfg: GameConfig): { decisionNodes: number; boar
       boardCount *= deals;
       dealt += s.boardCards;
     }
-    const [d, cont] = streetShape(s.maxBets);
+    const [d, cont] = streetShape(s.maxBets, s.sizes?.length ?? 1);
     decisions += paths * d;
     paths *= cont;
   });

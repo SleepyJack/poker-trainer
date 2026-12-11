@@ -1,10 +1,19 @@
 import { useState } from "react";
 import { reachProbabilities } from "../analysis/spot";
-import { describePath, GameNode, pathFromRoot } from "../core/tree";
+import { DecisionNode, describePath, GameNode, pathFromRoot } from "../core/tree";
 import { CardView, HandView, pct } from "./Cards";
 import { SolvedGame } from "./useSolvedGame";
 
-const ACTION_COLORS: Record<string, string> = { f: "var(--fold)", c: "var(--call)", b: "var(--bet)" };
+const BET_SHADES = ["#e0b062", "#c9873a", "#9c5f1f", "#6e3f10"];
+
+/** Fold, check/call and bet colours; several bet sizes get progressively darker shades. */
+function actionColor(node: DecisionNode, i: number): string {
+  const code = node.actions[i].code;
+  if (code === "f") return "var(--fold)";
+  if (code === "c") return "var(--call)";
+  const firstBet = node.actions.findIndex((a) => a.code === "b");
+  return BET_SHADES[Math.min(i - firstBet, BET_SHADES.length - 1)];
+}
 
 /** Walk the public game tree and see what the solver does with every hand. */
 export function StrategyExplorer({ solved }: { solved: SolvedGame }) {
@@ -75,7 +84,7 @@ export function StrategyExplorer({ solved }: { solved: SolvedGame }) {
               <div className="legend">
                 {node.actions.map((a, i) => (
                   <button key={i} onClick={() => setNode(node.children[i])}>
-                    <span className="swatch" style={{ background: ACTION_COLORS[a.code] }} /> {a.label} →
+                    <span className="swatch" style={{ background: actionColor(node, i) }} /> {a.label} →
                   </button>
                 ))}
               </div>
@@ -99,7 +108,7 @@ export function StrategyExplorer({ solved }: { solved: SolvedGame }) {
                           {node.actions.map((a, i) => {
                             const p = sigma[h * A + i];
                             return p > 0.005 ? (
-                              <span key={i} style={{ width: `${100 * p}%`, background: ACTION_COLORS[a.code] }} title={`${a.label}: ${pct(p, 1)}`}>
+                              <span key={i} style={{ width: `${100 * p}%`, background: actionColor(node, i) }} title={`${a.label}: ${pct(p, 1)}`}>
                                 {p >= 0.12 ? pct(p) : ""}
                               </span>
                             ) : null;

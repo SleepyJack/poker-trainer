@@ -10,6 +10,10 @@ import { terminalValues } from "./terminal";
  * Values are counterfactual: v[h] for player i is the sum over opponent hands
  * and chance outcomes of (opponent reach × chance probability × payoff). Divide
  * by Game.opponentHandsPerHand to get chips per hand.
+ *
+ * The traversal runs millions of times per solve, so every node has
+ * preallocated buffers (indexed by node id) and the hot loops avoid
+ * allocation and closures.
  */
 
 /** Per decision node: row-major hands × actions probabilities. */
@@ -23,26 +27,179 @@ export interface SolveStats {
   exploitability: number;
 }
 
+const enum Mode {
+  /** CFR+ update for player i, using the current (regret-matched) strategies. */
+  Cfr,
+  /** Values when both players follow a fixed strategy. */
+  Evaluate,
+  /** Values when player i best-responds to a fixed strategy. */
+  BestResponse,
+}
+
+/** Per-node scratch buffers for one tree. */
+class Traversal {
+  readonly game: Game;
+  private readonly H: number;
+  /** Value vector returned by each node. */
+  private readonly v: Float64Array[];
+  /** Reach vectors passed into each node by its parent. */
+  private readonly ri: Float64Array[];
+  private readonly ro: Float64Array[];
+
+  constructor(game: Game, root: GameNode) {
+    this.game = game;
+    this.H = game.numHands;
+    let maxId = 0;
+    const walk = (n: GameNode) => {
+      maxId = Math.max(maxId, n.id);
+      if (n.kind !== "terminal") for (const c of n.children) walk(c);
+    };
+    walk(root);
+    const make = () => Array.from({ length: maxId + 1 }, () => new Float64Array(this.H));
+    this.v = make();
+    this.ri = make();
+    this.ro = make();
+  }
+
+  /**
+   * Counterfactual values for player i at `node`. `strategyOf` gives the
+   * strategy to follow at each decision node; in Cfr mode `update` is called
+   * for player i's nodes with the action values.
+   */
+  walk(
+    node: GameNode,
+    i: 0 | 1,
+    reachI: Float64Array,
+    reachO: Float64Array,
+    mode: Mode,
+    strategyOf: (n: DecisionNode) => Float64Array,
+    update?: (n: DecisionNode, sigma: Float64Array, reachI: Float64Array, v: Float64Array) => void,
+  ): Float64Array {
+    const H = this.H;
+    const v = this.v[node.id];
+    if (node.kind === "terminal") return terminalValues(this.game, node, i, reachO, v);
+
+    if (node.kind === "chance") {
+      v.fill(0);
+      const p = node.probability;
+      for (let k = 0; k < node.children.length; k++) {
+        const child = node.children[k];
+        const mask = node.masks[k];
+        const ri = this.ri[child.id];
+        const ro = this.ro[child.id];
+        for (let h = 0; h < H; h++) {
+          ri[h] = reachI[h] * mask[h];
+          ro[h] = reachO[h] * mask[h] * p;
+        }
+        const cv = this.walk(child, i, ri, ro, mode, strategyOf, update);
+        for (let h = 0; h < H; h++) v[h] += mask[h] * cv[h];
+      }
+      return v;
+    }
+
+    const A = node.actions.length;
+    const sigma = strategyOf(node);
+    if (node.player !== i) {
+      v.fill(0);
+      for (let a = 0; a < A; a++) {
+        const child = node.children[a];
+        const ro = this.ro[child.id];
+        for (let h = 0; h < H; h++) ro[h] = reachO[h] * sigma[h * A + a];
+        const cv = this.walk(child, i, reachI, ro, mode, strategyOf, update);
+        for (let h = 0; h < H; h++) v[h] += cv[h];
+      }
+      return v;
+    }
+
+    for (let a = 0; a < A; a++) {
+      const child = node.children[a];
+      const ri = this.ri[child.id];
+      for (let h = 0; h < H; h++) ri[h] = reachI[h] * sigma[h * A + a];
+      this.walk(child, i, ri, reachO, mode, strategyOf, update);
+    }
+    // Children's value buffers stay valid: their subtrees don't overlap.
+    for (let h = 0; h < H; h++) {
+      let x = mode === Mode.BestResponse ? -Infinity : 0;
+      for (let a = 0; a < A; a++) {
+        const cv = this.v[node.children[a].id][h];
+        if (mode === Mode.BestResponse) x = cv > x ? cv : x;
+        else x += sigma[h * A + a] * cv;
+      }
+      v[h] = x;
+    }
+    if (update) update(node, sigma, reachI, v);
+    return v;
+  }
+
+  childValues(node: DecisionNode, a: number): Float64Array {
+    return this.v[node.children[a].id];
+  }
+}
+
+const traversals = new WeakMap<GameNode, Traversal>();
+
+function rootOf(node: GameNode): GameNode {
+  let n = node;
+  while (n.parent) n = n.parent;
+  return n;
+}
+
+function traversalFor(game: Game, node: GameNode): Traversal {
+  const root = rootOf(node);
+  let t = traversals.get(root);
+  if (!t || t.game !== game) {
+    t = new Traversal(game, root);
+    traversals.set(root, t);
+  }
+  return t;
+}
+
 export class CfrSolver {
   readonly game: Game;
   readonly tree: Tree;
   iterations = 0;
   private readonly regrets: Float64Array[];
   private readonly strategySums: Float64Array[];
+  private readonly current: Float64Array[];
+  private readonly traversal: Traversal;
 
   constructor(game: Game, tree?: Tree) {
     this.game = game;
     this.tree = tree ?? buildTree(game);
     const H = game.numHands;
-    this.regrets = this.tree.decisionNodes.map((n) => new Float64Array(H * n.actions.length));
-    this.strategySums = this.tree.decisionNodes.map((n) => new Float64Array(H * n.actions.length));
+    const make = () => this.tree.decisionNodes.map((n) => new Float64Array(H * n.actions.length));
+    this.regrets = make();
+    this.strategySums = make();
+    this.current = make();
+    this.traversal = traversalFor(game, this.tree.root);
   }
 
   run(iterations: number): void {
     const ones = new Float64Array(this.game.numHands).fill(1);
+    const strategyOf = (n: DecisionNode) => {
+      const out = this.current[n.decisionIndex];
+      regretMatch(this.regrets[n.decisionIndex], n.actions.length, out);
+      return out;
+    };
+    const update = (n: DecisionNode, sigma: Float64Array, reachI: Float64Array, v: Float64Array) => {
+      const A = n.actions.length;
+      const H = this.game.numHands;
+      const regrets = this.regrets[n.decisionIndex];
+      const sums = this.strategySums[n.decisionIndex];
+      const weight = this.iterations; // linear averaging, as in CFR+
+      for (let a = 0; a < A; a++) {
+        const cv = this.traversal.childValues(n, a);
+        for (let h = 0; h < H; h++) {
+          const idx = h * A + a;
+          const r = regrets[idx] + cv[h] - v[h];
+          regrets[idx] = r > 0 ? r : 0;
+          sums[idx] += weight * reachI[h] * sigma[idx];
+        }
+      }
+    };
     for (let t = 0; t < iterations; t++) {
       this.iterations++;
-      for (const player of [0, 1] as const) this.cfr(this.tree.root, player, ones, ones);
+      for (const player of [0, 1] as const) this.traversal.walk(this.tree.root, player, ones, ones, Mode.Cfr, strategyOf, update);
     }
   }
 
@@ -53,77 +210,27 @@ export class CfrSolver {
   stats(strategy = this.averageStrategy()): SolveStats {
     return { iterations: this.iterations, ...evaluateStrategy(this.game, this.tree, strategy) };
   }
+}
 
-  private currentStrategy(node: DecisionNode): Float64Array {
-    return normalizeRows(this.regrets[node.decisionIndex], node.actions.length);
-  }
-
-  private cfr(node: GameNode, i: 0 | 1, reachI: Float64Array, reachO: Float64Array): Float64Array {
-    const H = this.game.numHands;
-    if (node.kind === "terminal") return terminalValues(this.game, node, i, reachO);
-
-    if (node.kind === "chance") {
-      const v = new Float64Array(H);
-      node.children.forEach((child, k) => {
-        const mask = node.masks[k];
-        const ri = mulVec(reachI, mask);
-        const ro = mulVec(reachO, mask, node.probability);
-        const cv = this.cfr(child, i, ri, ro);
-        for (let h = 0; h < H; h++) v[h] += mask[h] * cv[h];
-      });
-      return v;
+/** Regret matching into `out`: positive regrets normalized per hand, uniform if none. */
+function regretMatch(regrets: Float64Array, A: number, out: Float64Array): void {
+  for (let start = 0; start < regrets.length; start += A) {
+    let total = 0;
+    for (let a = 0; a < A; a++) {
+      const r = regrets[start + a];
+      if (r > 0) total += r;
     }
-
-    const A = node.actions.length;
-    const sigma = this.currentStrategy(node);
-    const v = new Float64Array(H);
-
-    if (node.player !== i) {
-      node.children.forEach((child, a) => {
-        const ro = new Float64Array(H);
-        for (let h = 0; h < H; h++) ro[h] = reachO[h] * sigma[h * A + a];
-        const cv = this.cfr(child, i, reachI, ro);
-        for (let h = 0; h < H; h++) v[h] += cv[h];
-      });
-      return v;
+    for (let a = 0; a < A; a++) {
+      const r = regrets[start + a];
+      out[start + a] = total > 0 ? (r > 0 ? r / total : 0) : 1 / A;
     }
-
-    const actionValues: Float64Array[] = node.children.map((child, a) => {
-      const ri = new Float64Array(H);
-      for (let h = 0; h < H; h++) ri[h] = reachI[h] * sigma[h * A + a];
-      return this.cfr(child, i, ri, reachO);
-    });
-    for (let h = 0; h < H; h++) {
-      for (let a = 0; a < A; a++) v[h] += sigma[h * A + a] * actionValues[a][h];
-    }
-    const regrets = this.regrets[node.decisionIndex];
-    const sums = this.strategySums[node.decisionIndex];
-    const weight = this.iterations; // linear averaging, as in CFR+
-    for (let h = 0; h < H; h++) {
-      for (let a = 0; a < A; a++) {
-        const idx = h * A + a;
-        regrets[idx] = Math.max(0, regrets[idx] + actionValues[a][h] - v[h]);
-        sums[idx] += weight * reachI[h] * sigma[idx];
-      }
-    }
-    return v;
   }
 }
 
 /** Normalizes each hand's row; rows with no positive mass become uniform. */
 export function normalizeRows(values: Float64Array, A: number): Float64Array {
   const out = new Float64Array(values.length);
-  for (let start = 0; start < values.length; start += A) {
-    let total = 0;
-    for (let a = 0; a < A; a++) total += Math.max(0, values[start + a]);
-    for (let a = 0; a < A; a++) out[start + a] = total > 0 ? Math.max(0, values[start + a]) / total : 1 / A;
-  }
-  return out;
-}
-
-function mulVec(x: Float64Array, mask: Float64Array, scale = 1): Float64Array {
-  const out = new Float64Array(x.length);
-  for (let h = 0; h < x.length; h++) out[h] = x[h] * mask[h] * scale;
+  regretMatch(values, A, out);
   return out;
 }
 
@@ -139,39 +246,10 @@ export function nodeValues(
   strategy: Strategy,
   bestResponse = false,
 ): Float64Array {
-  const H = game.numHands;
-  if (node.kind === "terminal") return terminalValues(game, node, i, reachO);
-  const v = new Float64Array(H);
-  if (node.kind === "chance") {
-    node.children.forEach((child, k) => {
-      const mask = node.masks[k];
-      const cv = nodeValues(game, child, i, mulVec(reachO, mask, node.probability), strategy, bestResponse);
-      for (let h = 0; h < H; h++) v[h] += mask[h] * cv[h];
-    });
-    return v;
-  }
-  const A = node.actions.length;
-  const sigma = strategy[node.decisionIndex];
-  if (node.player !== i) {
-    node.children.forEach((child, a) => {
-      const ro = new Float64Array(H);
-      for (let h = 0; h < H; h++) ro[h] = reachO[h] * sigma[h * A + a];
-      const cv = nodeValues(game, child, i, ro, strategy, bestResponse);
-      for (let h = 0; h < H; h++) v[h] += cv[h];
-    });
-    return v;
-  }
-  const actionValues = node.children.map((child) => nodeValues(game, child, i, reachO, strategy, bestResponse));
-  for (let h = 0; h < H; h++) {
-    if (bestResponse) {
-      let best = -Infinity;
-      for (let a = 0; a < A; a++) best = Math.max(best, actionValues[a][h]);
-      v[h] = best;
-    } else {
-      for (let a = 0; a < A; a++) v[h] += sigma[h * A + a] * actionValues[a][h];
-    }
-  }
-  return v;
+  const t = traversalFor(game, node);
+  const ones = new Float64Array(game.numHands).fill(1);
+  const mode = bestResponse ? Mode.BestResponse : Mode.Evaluate;
+  return t.walk(node, i, ones, reachO, mode, (n) => strategy[n.decisionIndex]).slice();
 }
 
 export function evaluateStrategy(game: Game, tree: Tree, strategy: Strategy): { gameValue: number; exploitability: number } {

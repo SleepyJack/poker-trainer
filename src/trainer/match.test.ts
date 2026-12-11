@@ -3,12 +3,13 @@ import { makeRng } from "../core/cards";
 import { Game } from "../core/game";
 import { KUHN, LEDUC } from "../core/presets";
 import { solve } from "../solver/cfr";
+import { buildTree } from "../core/tree";
 import { act, dealBoard, dealHand, handResult, matchOver, maxRisk, newMatch, settle, solverAction } from "./match";
 
 describe("match", () => {
   it("knows the most a Leduc hand can cost", () => {
-    expect(maxRisk(new Game(LEDUC))).toBe(13);
-    expect(maxRisk(new Game(KUHN))).toBe(2);
+    expect(maxRisk(buildTree(new Game(LEDUC)))).toBe(13);
+    expect(maxRisk(buildTree(new Game(KUHN)))).toBe(2);
   });
 
   for (const cfg of [KUHN, LEDUC]) {
@@ -24,12 +25,12 @@ describe("match", () => {
           hand = hand.node.kind === "chance" ? dealBoard(hand) : act(hand, solverAction(strategy, hand, rng));
         }
         const result = handResult(game, hand, hand.node);
-        expect(Math.abs(result.heroNet)).toBeLessThanOrEqual(maxRisk(game));
+        expect(Math.abs(result.heroNet)).toBeLessThanOrEqual(maxRisk(solver.tree));
         match = settle(match, result);
         expect(match.stacks[0] + match.stacks[1]).toBe(2000);
       }
       expect(match.handsPlayed).toBe(200);
-      expect(matchOver(game, { ...match, stacks: [maxRisk(game) - 1, 0] })).toBe(true);
+      expect(matchOver(solver.tree, { ...match, stacks: [maxRisk(solver.tree) - 1, 0] })).toBe(true);
     });
   }
 });

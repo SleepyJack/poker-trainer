@@ -11,6 +11,7 @@ import {
   evCallFormula,
   possibleRanks,
   rangeFromRankWeights,
+  SIZING_STEPS,
   StepId,
   stepInfo,
   stepPrompt,
@@ -48,6 +49,8 @@ export interface TrainingRecord {
   asked: StepId[];
   answers: Answers;
   carry: Partial<Record<StepId, Carry>>;
+  /** Index into truths.bets of the bet size the betting steps use. */
+  betChoice: number;
 }
 
 export interface Training extends TrainingRecord {
@@ -58,6 +61,9 @@ export interface Training extends TrainingRecord {
   ready: boolean;
   submit: (patch: Answers) => void;
   next: (choice?: Carry) => void;
+  setBetChoice: (index: number) => void;
+  /** True while the bet-size slider should be frozen. */
+  sizingLocked: boolean;
 }
 
 interface State {
@@ -66,6 +72,7 @@ interface State {
   revealed: boolean;
   answers: Answers;
   carry: Partial<Record<StepId, Carry>>;
+  betChoice: number | null;
 }
 
 /** Training state for the current decision; resets whenever `key` changes. */
@@ -73,7 +80,7 @@ export function useTraining(decision: Decision, enabled: ReadonlySet<StepId>, ke
   const truths = useMemo(() => computeTruths(decision), [decision]);
   const steps = useMemo(() => applicableSteps(decision), [decision]);
   // Freeze which steps are asked when the decision starts, so toggling mid-decision can't scramble it.
-  const fresh = (): State => ({ key, index: 0, revealed: false, answers: {}, carry: {} });
+  const fresh = (): State => ({ key, index: 0, revealed: false, answers: {}, carry: {}, betChoice: null });
   const [raw, setRaw] = useState<State>(fresh);
   const [askedFor, setAskedFor] = useState<{ key: string; asked: StepId[] }>({ key: "", asked: [] });
   const state = raw.key === key ? raw : fresh();
@@ -85,6 +92,15 @@ export function useTraining(decision: Decision, enabled: ReadonlySet<StepId>, ke
   let current = state.index;
   while (current < steps.length && !asked.includes(steps[current])) current++;
 
+  const ready = current >= steps.length;
+  // Default to half pot where it's offered.
+  const defaultBet = Math.max(0, truths.bets.findIndex((b) => b.sizeLabel.includes("½")));
+  const betChoice = state.betChoice ?? defaultBet;
+  // The slider is free at the first betting step (until answered) and once training is done.
+  const sizingAnswered = asked.some((id) => SIZING_STEPS.includes(id) && steps.indexOf(id) < current);
+  const atFirstSizingStep = !ready && SIZING_STEPS.includes(steps[current]) && !state.revealed && !sizingAnswered;
+  const sizingLocked = !(ready || atFirstSizingStep);
+
   return {
     decision,
     truths,
@@ -92,9 +108,12 @@ export function useTraining(decision: Decision, enabled: ReadonlySet<StepId>, ke
     asked,
     answers: state.answers,
     carry: state.carry,
+    betChoice,
+    setBetChoice: (index) => update((s) => ({ ...s, betChoice: index })),
+    sizingLocked,
     current,
     revealed: state.revealed,
-    ready: current >= steps.length,
+    ready,
     submit: (patch) => update((s) => ({ ...s, index: current, answers: { ...s.answers, ...patch }, revealed: true })),
     next: (choice) =>
       update((s) => ({
@@ -144,7 +163,10 @@ export function TrainingPanel({ training }: { training: Training }) {
         return (
           <div key={id} className="step current">
             <StepTitle id={id} number={i + 1} />
-            <p>{stepPrompt(id, training.truths)}</p>
+            <p>{stepPrompt(id, training.truths, training.truths.bets[training.betChoice])}</p>
+            {!revealed && !training.sizingLocked && training.truths.bets.length > 1 && (
+              <p className="hint">Choose your bet size with the slider on the table.</p>
+            )}
             {!revealed ? (
               <StepInput id={id} record={training} d={d} onSubmit={training.submit} />
             ) : (
@@ -192,7 +214,7 @@ function DoneStep({ id, number, record, d }: { id: StepId; number: number; recor
         <span className="step-number">{number}</span> {stepInfo(id).title}
         <span className="summary">{summaryText(id, record, d)}</span>
       </summary>
-      <p className="muted small">{stepPrompt(id, record.truths)}</p>
+      <p className="muted small">{stepPrompt(id, record.truths, record.truths.bets[record.betChoice])}</p>
       <Reveal id={id} record={record} d={d} />
       {record.carry[id] && (
         <div className="muted small">Continued with {record.carry[id] === "mine" ? "your answer" : "the solver's answer"}.</div>
@@ -213,6 +235,7 @@ const fmtPct = (x: number) => `${x.toFixed(1)}%`;
 
 function summaryText(id: StepId, r: TrainingRecord, d: Derived): string {
   const { truths: t, answers: a } = r;
+  const bet = t.bets[r.betChoice];
   const vs = (yours: string | undefined, solver: string) => (yours !== undefined ? `You ${yours} · Solver ${solver}` : solver);
   const p = (x: number | undefined) => (x === undefined ? undefined : fmtPct(x));
   switch (id) {
@@ -225,9 +248,9 @@ function summaryText(id: StepId, r: TrainingRecord, d: Derived): string {
     case "potOdds":
       return vs(p(a.potOdds), pct(t.potOdds!, 1));
     case "oddsGiven":
-      return vs(p(a.oddsGiven), pct(t.oddsGiven!, 1));
+      return vs(p(a.oddsGiven), pct(bet.oddsGiven, 1));
     case "bluffBreakeven":
-      return vs(p(a.bluffBreakeven), pct(t.bluffBreakeven!, 1));
+      return vs(p(a.bluffBreakeven), pct(bet.bluffBreakeven, 1));
     case "callOnPotOdds":
       return vs(a.callOnPotOdds, d.trueEquity >= t.potOdds! ? "call" : "fold");
     case "evCall":
@@ -235,7 +258,7 @@ function summaryText(id: StepId, r: TrainingRecord, d: Derived): string {
     case "evBet":
       return vs(
         a.evBet === undefined ? undefined : chips(a.evBet.ev),
-        chips(evBetFormula(d.trueEquity, t.foldFrequency ?? 0, t.pot, t.toCall, t.betAmount!)),
+        chips(evBetFormula(d.trueEquity, bet.foldFrequency, t.pot, t.toCall, bet.amount)),
       );
   }
 }
@@ -384,6 +407,7 @@ function countingSentence(b: EquityBreakdown): string | null {
 
 function Reveal({ id, record, d }: { id: StepId; record: TrainingRecord; d: Derived }): ReactNode {
   const { truths, answers, decision, carry } = record;
+  const chosenBet = truths.bets[record.betChoice];
   switch (id) {
     case "equityRandom": {
       const b = truths.equityRandom;
@@ -453,25 +477,25 @@ function Reveal({ id, record, d }: { id: StepId; record: TrainingRecord; d: Deri
         </>
       );
     case "oddsGiven": {
-      const bet = truths.betAmount!;
+      const bet = chosenBet.amount;
       const theirCall = bet - truths.toCall;
       return (
         <>
-          <Compare yours={answers.oddsGiven} truth={100 * truths.oddsGiven!} />
+          <Compare yours={answers.oddsGiven} truth={100 * chosenBet.oddsGiven} />
           <p className="muted small">
             You'd put in {bet}, so they'd call {theirCall} to win a pot of {truths.pot + bet}: {theirCall} ÷ ({truths.pot + bet} + {theirCall}) ={" "}
-            {pct(truths.oddsGiven!, 1)}.
+            {pct(chosenBet.oddsGiven, 1)}.
           </p>
         </>
       );
     }
     case "bluffBreakeven": {
-      const bet = truths.betAmount!;
+      const bet = chosenBet.amount;
       return (
         <>
-          <Compare yours={answers.bluffBreakeven} truth={100 * truths.bluffBreakeven!} />
+          <Compare yours={answers.bluffBreakeven} truth={100 * chosenBet.bluffBreakeven} />
           <p className="muted small">
-            You risk {bet} to win the {truths.pot} already in the pot: {bet} ÷ ({truths.pot} + {bet}) = {pct(truths.bluffBreakeven!, 1)}. If they fold more
+            You risk {bet} to win the {truths.pot} already in the pot: {bet} ÷ ({truths.pot} + {bet}) = {pct(chosenBet.bluffBreakeven, 1)}. If they fold more
             often than that, betting makes money even with a card that can never win at showdown.
           </p>
         </>
@@ -515,8 +539,8 @@ function Reveal({ id, record, d }: { id: StepId; record: TrainingRecord; d: Deri
       );
     }
     case "evBet": {
-      const bet = truths.betAmount!;
-      const fold = truths.foldFrequency ?? 0;
+      const bet = chosenBet.amount;
+      const fold = chosenBet.foldFrequency;
       const formula = evBetFormula(d.trueEquity, fold, truths.pot, truths.toCall, bet);
       const finalPot = truths.pot + bet + (bet - truths.toCall);
       const a = answers.evBet;
@@ -532,10 +556,10 @@ function Reveal({ id, record, d }: { id: StepId; record: TrainingRecord; d: Deri
             fold% × pot + (1 − fold%) × (equity × final pot − your bet) = {pct(fold, 1)} × {truths.pot} + {pct(1 - fold, 1)} × ({pct(d.trueEquity, 1)} ×{" "}
             {finalPot} − {bet}) = {chips(formula)}.
             {a && <> With your numbers: {chips(evBetFormula(d.yourEquity, a.fold / 100, truths.pot, truths.toCall, bet))}.</>}
-            {truths.opponentCanRaise && " The formula treats a raise from them as a call."}
+            {chosenBet.opponentCanRaise && " The formula treats a raise from them as a call."}
           </p>
           <p className="small">
-            The solver, which accounts for the betting still to come, values betting at <b>{chips(truths.solverEvBet!)}</b> chips compared with giving up now.
+            The solver, which accounts for the betting still to come, values this bet at <b>{chips(chosenBet.solverEv)}</b> chips compared with giving up now.
           </p>
         </>
       );
@@ -552,12 +576,14 @@ export interface DecisionReview {
   /** Solver EV of the chosen action minus the best action's, in chips. */
   evGap: number;
   training: TrainingRecord;
+  /** Set when the player bet a different size from the one their training steps used. */
+  trainedBetLabel?: string;
 }
 
 export function makeReview(training: TrainingRecord, chosen: number): DecisionReview {
   const actions = training.truths.actions;
   const best = Math.max(...actions.map((x) => x.ev));
-  return {
+  const review: DecisionReview = {
     label: training.decision.node.actions[chosen].label,
     verdict: compareWithSolver(actions, chosen),
     actions,
@@ -565,6 +591,13 @@ export function makeReview(training: TrainingRecord, chosen: number): DecisionRe
     evGap: actions[chosen].ev - best,
     training,
   };
+  const trained = training.truths.bets[training.betChoice];
+  const usedSizing = training.asked.some((id) => SIZING_STEPS.includes(id));
+  const chosenAction = training.decision.node.actions[chosen];
+  if (usedSizing && trained && chosenAction.code === "b" && trained.actionIndex !== chosen) {
+    review.trainedBetLabel = training.decision.node.actions[trained.actionIndex].label;
+  }
+  return review;
 }
 
 export function ReviewView({ review }: { review: DecisionReview }) {
@@ -588,6 +621,9 @@ export function ReviewView({ review }: { review: DecisionReview }) {
         ))}
         {review.evGap < -0.005 && <> — your choice gives up {(-review.evGap).toFixed(2)} chips on average.</>}
       </div>
+      {review.trainedBetLabel && (
+        <div className="muted small">Your training steps used {review.trainedBetLabel.toLowerCase()}; you chose a different size.</div>
+      )}
       <details className="recap">
         <summary className="small">Training steps for this decision</summary>
         <TrainingRecap record={review.training} />

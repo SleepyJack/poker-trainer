@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { makeRng } from "../core/cards";
 import { Game } from "../core/game";
-import { LEDUC } from "../core/presets";
+import { BROADWAY, LEDUC } from "../core/presets";
 import { DecisionNode } from "../core/tree";
-import { solve } from "../solver/cfr";
+import { CfrSolver, solve } from "../solver/cfr";
 import { act, dealBoard, dealHand, newMatch, solverAction } from "./match";
 import {
   applicableSteps,
@@ -87,9 +87,9 @@ describe("steps", () => {
         expect(eb.equity).toBeGreaterThanOrEqual(0);
         expect(eb.equity).toBeLessThanOrEqual(1);
       }
-      if (t.foldFrequency !== null) {
-        expect(t.foldFrequency).toBeGreaterThanOrEqual(0);
-        expect(t.foldFrequency).toBeLessThanOrEqual(1);
+      for (const b of t.bets) {
+        expect(b.foldFrequency).toBeGreaterThanOrEqual(0);
+        expect(b.foldFrequency).toBeLessThanOrEqual(1);
       }
     }
   });
@@ -101,5 +101,39 @@ describe("steps", () => {
     const k = r.filter((e) => game.handRankLabel(e.hand) === "K");
     expect(k).toHaveLength(1); // the hero holds the other K
     expect(k[0].weight).toBeCloseTo(0.5, 12);
+  });
+});
+
+describe("steps with several bet sizes (Broadway)", () => {
+  // A short solve is enough: these properties hold for any strategy, not just the equilibrium.
+  const bgame = new Game(BROADWAY);
+  const bsolver = new CfrSolver(bgame);
+  bsolver.run(30);
+  const bstrategy = bsolver.averageStrategy();
+
+  it("gives each bet size its own numbers", () => {
+    const root = bsolver.tree.root as DecisionNode;
+    const d: Decision = { game: bgame, strategy: bstrategy, node: root, hero: 0, heroHand: 0 };
+    const t = computeTruths(d);
+    expect(t.bets.map((b) => b.amount)).toEqual([1, 2]);
+    expect(t.bets[0].oddsGiven).toBeCloseTo(1 / 4, 12); // bet 1 into 2: they call 1 to win 3
+    expect(t.bets[1].bluffBreakeven).toBeCloseTo(2 / 4, 12);
+  });
+
+  it("matches the solver's EV for calls that end the betting", () => {
+    let checked = 0;
+    for (const node of bsolver.tree.decisionNodes) {
+      if (node.street !== 1 || node.toCall === 0 || node.actions.some((a) => a.code === "b")) continue;
+      for (let hand = 0; hand < bgame.numHands && checked < 200; hand += 3) {
+        if (bgame.handTouchesCards(hand, node.board)) continue;
+        const d: Decision = { game: bgame, strategy: bstrategy, node, hero: node.player, heroHand: hand };
+        const t = computeTruths(d);
+        if (!t.equityRange) continue;
+        expect(t.solverEvCall!).toBeCloseTo(evCallFormula(t.equityRange.equity, t.pot, t.toCall), 9);
+        checked++;
+      }
+      if (checked >= 200) break;
+    }
+    expect(checked).toBeGreaterThan(50);
   });
 });

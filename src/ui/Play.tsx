@@ -90,7 +90,7 @@ export function Play({ solved }: { solved: SolvedGame }) {
     nextHand(m);
   };
 
-  const over = result && matchOver(game, match);
+  const over = result && matchOver(tree, match);
   const table = (actionBar: ReactNode) => <Table game={game} hand={hand} match={match} result={result} actionBar={actionBar} />;
 
   return (
@@ -127,6 +127,8 @@ export function Play({ solved }: { solved: SolvedGame }) {
       ) : (
         table(null)
       )}
+
+      <HandRankings game={game} hand={hand} />
 
       {result && (
         <div className={`panel result ${result.winner}`}>
@@ -184,13 +186,47 @@ function HeroTurn({
   table: (actionBar: ReactNode) => ReactNode;
 }) {
   const training = useTraining(decision, enabled, String(decision.node.id));
+  const { node } = decision;
+  const bets = training.truths.bets;
+  const bet = bets[training.betChoice];
+  const act = (i: number) => onAct(i, makeReview(training, i));
   const actionBar = (
     <div className={`actions ${training.ready ? "ready" : ""}`}>
-      {decision.node.actions.map((a, i) => (
-        <button key={i} disabled={!training.ready} onClick={() => onAct(i, makeReview(training, i))}>
-          {a.label}
-        </button>
-      ))}
+      {node.actions.map((a, i) =>
+        a.code === "b" ? null : (
+          <button key={i} disabled={!training.ready} onClick={() => act(i)}>
+            {a.label}
+          </button>
+        ),
+      )}
+      {bet && (
+        <div className="bet-group">
+          <button disabled={!training.ready} onClick={() => act(bet.actionIndex)}>
+            {node.actions[bet.actionIndex].label}
+          </button>
+          {bets.length > 1 && (
+            <label className={`bet-slider ${training.sizingLocked ? "locked" : "live"}`}>
+              <input
+                type="range"
+                min={0}
+                max={bets.length - 1}
+                step={1}
+                value={training.betChoice}
+                disabled={training.sizingLocked}
+                onChange={(e) => training.setBetChoice(Number(e.target.value))}
+                aria-label="Bet size"
+              />
+              <span className="ticks">
+                {bets.map((b, i) => (
+                  <span key={i} className={i === training.betChoice ? "on" : ""}>
+                    {b.sizeLabel}
+                  </span>
+                ))}
+              </span>
+            </label>
+          )}
+        </div>
+      )}
     </div>
   );
   return (
@@ -198,6 +234,28 @@ function HeroTurn({
       {table(actionBar)}
       {training.steps.length > 0 && <TrainingPanel training={training} />}
     </>
+  );
+}
+
+/** The game's hand rankings, with the player's current hand highlighted once the board is complete. */
+function HandRankings({ game, hand }: { game: Game; hand: Hand }) {
+  const categories = game.evaluator.categories;
+  if (categories.length < 2) return null;
+  const board = hand.node.board;
+  const complete = board.length === game.config.streets.reduce((n, s) => n + s.boardCards, 0);
+  const mine = complete ? game.evaluator.categoryOf([...game.hands[hand.hands[hand.heroSeat]], ...board]) : null;
+  return (
+    <details className="panel rankings" open>
+      <summary>Hand rankings (best first)</summary>
+      <div className="ranking-list">
+        {categories.map((c) => (
+          <span key={c.id} className={c.id === mine ? "mine" : ""}>
+            {c.name}
+          </span>
+        ))}
+      </div>
+      <p className="muted small">{mine ? "Your hand is highlighted." : "Your hand is your card plus the board; it's highlighted once the board is dealt."}</p>
+    </details>
   );
 }
 

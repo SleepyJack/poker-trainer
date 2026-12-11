@@ -31,4 +31,21 @@ export const LEDUC: GameConfig = {
   flushes: false,
 };
 
-export const PRESETS: GameConfig[] = [LEDUC, KUHN];
+export const BROADWAY: GameConfig = {
+  id: "broadway",
+  name: "Broadway hold'em",
+  description:
+    "Twenty cards (10 to A in four suits). One private card each, a betting round, one board card, a second betting round. Bets and raises can be min, half pot or pot. Two cards in a row make a straight and two of a suit a flush, ranked by how rare they are in this deck.",
+  ranks: ["T", "J", "Q", "K", "A"],
+  suits: 4,
+  holeCards: 1,
+  ante: 1,
+  streets: [
+    { boardCards: 0, sizes: ["min", 0.5, 1], maxBets: 2 },
+    { boardCards: 1, sizes: ["min", 0.5, 1], maxBets: 2 },
+  ],
+  straights: true,
+  flushes: true,
+};
+
+export const PRESETS: GameConfig[] = [BROADWAY, LEDUC, KUHN];

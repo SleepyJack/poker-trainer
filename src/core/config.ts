@@ -4,11 +4,19 @@
  * derived from one of these.
  */
 
+/**
+ * A bet size: "min" (a bet of one ante, or a raise by the size of the bet
+ * being faced), or a fraction of the pot after calling (0.5 = half pot).
+ */
+export type BetSize = "min" | number;
+
 export interface StreetConfig {
   /** Board cards dealt face up at the start of this street (0 for the first, pre-board street). */
   boardCards: number;
-  /** Fixed size of a bet or raise on this street (fixed-limit betting). */
-  betSize: number;
+  /** Fixed size of every bet or raise on this street (fixed-limit betting). Ignored if `sizes` is set. */
+  betSize?: number;
+  /** A choice of bet and raise sizes on this street. */
+  sizes?: BetSize[];
   /** Maximum number of bets on this street, counting the opening bet (1 = bet only, 2 = bet + one raise). */
   maxBets: number;
 }
@@ -52,7 +60,11 @@ export function validateConfig(config: GameConfig): string[] {
   if (config.streets.length < 1) errors.push("Need at least one street.");
   config.streets.forEach((s, i) => {
     if (!Number.isInteger(s.boardCards) || s.boardCards < 0) errors.push(`Street ${i + 1}: board cards must be 0 or more.`);
-    if (!(s.betSize > 0)) errors.push(`Street ${i + 1}: bet size must be positive.`);
+    if (s.sizes) {
+      if (!s.sizes.length || s.sizes.some((x) => x !== "min" && !(x > 0))) {
+        errors.push(`Street ${i + 1}: sizes must be "min" or positive pot fractions.`);
+      }
+    } else if (!((s.betSize ?? 0) > 0)) errors.push(`Street ${i + 1}: bet size must be positive.`);
     if (!Number.isInteger(s.maxBets) || s.maxBets < 0) errors.push(`Street ${i + 1}: max bets must be 0 or more.`);
   });
   const deck = config.ranks.length * config.suits;

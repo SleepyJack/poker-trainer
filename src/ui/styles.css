@@ -132,3 +132,17 @@ input[type="number"] {
 .review.sometimes { border-color: var(--ok); }
 .review.differ { border-color: var(--bad); }
 .chosen-ev { color: var(--text); font-weight: 600; }
+
+.bet-group { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.bet-slider { display: inline-flex; flex-direction: column; gap: 2px; min-width: 170px; }
+.bet-slider input[type="range"] { width: 100%; accent-color: var(--accent); }
+.bet-slider.locked { opacity: 0.45; }
+.bet-slider .ticks { display: flex; justify-content: space-between; font-size: 0.75rem; color: #cfe0d4; }
+.bet-slider .ticks .on { color: var(--accent); font-weight: 700; }
+.bet-slider.live { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 4px; }
+.hint { color: var(--accent); font-size: 0.9rem; }
+.rankings summary { cursor: pointer; color: var(--muted); }
+.ranking-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ranking-list span { padding: 3px 10px; border-radius: 12px; background: #26352c; font-size: 0.85rem; }
+.ranking-list span + span::before { content: "›"; margin-right: 8px; color: var(--muted); }
+.ranking-list span.mine { background: var(--accent); color: #1b1b1b; font-weight: 700; }
