@@ -12,9 +12,13 @@ import { Strategy } from "../solver/cfr";
 export interface Hand {
   /** Which tree player (0 acts first) the hero is in this hand. */
   heroSeat: 0 | 1;
-  /** Hand ids for tree players 0 and 1. */
+  /** Hand ids (as the solver sees them) for tree players 0 and 1. */
   hands: [number, number];
-  /** Board cards in the order they'll be dealt. */
+  /** The real hole cards of tree players 0 and 1. */
+  cards: [number[], number[]];
+  /** The real board cards dealt so far. */
+  board: number[];
+  /** Board cards still to come, in the order they'll be dealt. */
   boardDeck: number[];
   node: GameNode;
 }
@@ -51,9 +55,12 @@ export function dealHand(game: Game, tree: Tree, match: Match, rng: () => number
   const deck = shuffle(range(game.deckSize), rng);
   // Alternate who acts first; the hero acts first in the first hand.
   const heroSeat = (match.handsPlayed % 2) as 0 | 1;
+  const cards: [number[], number[]] = [deck.slice(0, k).sort((a, b) => a - b), deck.slice(k, 2 * k).sort((a, b) => a - b)];
   return {
     heroSeat,
-    hands: [game.handId(deck.slice(0, k)), game.handId(deck.slice(k, 2 * k))],
+    hands: [game.handId(cards[0]), game.handId(cards[1])],
+    cards,
+    board: [],
     boardDeck: deck.slice(2 * k),
     node: tree.root,
   };
@@ -66,13 +73,14 @@ export function act(hand: Hand, actionIndex: number): Hand {
 }
 
 /** Deals the next board card(s) at a chance node. */
-export function dealBoard(hand: Hand): Hand {
+export function dealBoard(game: Game, hand: Hand): Hand {
   const node = hand.node;
   if (node.kind !== "chance") throw new Error("Not a chance node");
   const n = node.deals[0].length;
   const deal = hand.boardDeck.slice(0, n);
-  const idx = node.childByKey.get([...deal].sort((a, b) => a - b).join(","))!;
-  return { ...hand, node: node.children[idx], boardDeck: hand.boardDeck.slice(n) };
+  const idx = node.childByKey.get(game.dealKey(deal));
+  if (idx === undefined) throw new Error(`No deal for ${deal}`);
+  return { ...hand, node: node.children[idx], board: [...hand.board, ...deal], boardDeck: hand.boardDeck.slice(n) };
 }
 
 /** The solver's choice for whoever is to act, sampled from its mixed strategy. */
@@ -107,15 +115,14 @@ export function handResult(game: Game, hand: Hand, node: TerminalNode): HandResu
       ? { heroNet: -node.committed[hero], showdown: false, winner: "opponent" }
       : { heroNet: node.committed[opp], showdown: false, winner: "hero" };
   }
-  const scores = game.scoresOnBoard(node.board);
-  const d = scores[hand.hands[hero]] - scores[hand.hands[opp]];
-  const name = (h: number) => game.evaluator.categoryName([...game.hands[h], ...node.board]);
+  const full = (seat: 0 | 1) => [...hand.cards[seat], ...hand.board];
+  const d = game.evaluator.score(full(hero)) - game.evaluator.score(full(opp));
   return {
     heroNet: d > 0 ? node.committed[opp] : d < 0 ? -node.committed[hero] : 0,
     showdown: true,
     winner: d > 0 ? "hero" : d < 0 ? "opponent" : "split",
-    heroHandName: name(hand.hands[hero]),
-    opponentHandName: name(hand.hands[opp]),
+    heroHandName: game.evaluator.categoryName(full(hero)),
+    opponentHandName: game.evaluator.categoryName(full(opp)),
   };
 }
 

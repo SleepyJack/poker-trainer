@@ -52,7 +52,10 @@ export function Rules({ solved }: { solved: SolvedGame }) {
       </table>
       <h3>Solution</h3>
       <ul>
-        <li>{tree.decisionNodes.length} public decision points × {game.numHands} possible hands.</li>
+        <li>
+          {tree.decisionNodes.length} public decision points × {game.numHands} possible hands
+          {game.byRank ? " (by rank: suits never matter in this game, so the solver treats hands like KQ as one)" : ""}.
+        </li>
         <li>Solved with {stats.iterations} iterations of CFR+.</li>
         <li>
           Value of the game to Player 1: {stats.gameValue.toFixed(4)} chips per hand

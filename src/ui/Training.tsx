@@ -1,4 +1,5 @@
 import { ReactNode, useMemo, useState } from "react";
+import { Game } from "../core/game";
 import { ActionAnalysis } from "../analysis/spot";
 import {
   applicableSteps,
@@ -348,7 +349,7 @@ function RangeInput({ record, onSubmit }: { record: TrainingRecord; onSubmit: (r
           <span className="muted">{total > 0 ? pct(weights[r] / total) : "–"}</span>
         </div>
       ))}
-      <p className="muted small">Slide to show how likely each card is relative to the others; the percentages are scaled to add up to 100%.</p>
+      <p className="muted small">Slide to show how likely each hand is relative to the others; the percentages are scaled to add up to 100%.</p>
       <button className="primary" disabled={total === 0} onClick={() => onSubmit(weights)}>
         Submit
       </button>
@@ -372,12 +373,15 @@ function Compare({ yours, truth, unit = "%" }: { yours: number | undefined; trut
   );
 }
 
-function EquityTable({ breakdown }: { breakdown: EquityBreakdown }) {
+/** "cards" in one-card games, "hands" otherwise. */
+const handWord = (game: Game, n: number) => (game.config.holeCards > 1 ? (n === 1 ? "hand" : "hands") : n === 1 ? "card" : "cards");
+
+function EquityTable({ breakdown, game }: { breakdown: EquityBreakdown; game: Game }) {
   return (
     <table className="small-table">
       <thead>
         <tr>
-          <th>Their card</th>
+          <th>{game.config.holeCards > 1 ? "Their hand" : "Their card"}</th>
           <th>Chance they hold it</th>
           <th>Your equity vs. it</th>
         </tr>
@@ -386,7 +390,7 @@ function EquityTable({ breakdown }: { breakdown: EquityBreakdown }) {
         {breakdown.byRank.map((r) => (
           <tr key={r.label}>
             <td>
-              <b>{r.label}</b> <span className="muted">({r.combos} card{r.combos > 1 ? "s" : ""})</span>
+              <b>{r.label}</b> <span className="muted">({r.combos} {handWord(game, r.combos)})</span>
             </td>
             <td>{pct(r.weight)}</td>
             <td>{pct(r.equity)}</td>
@@ -397,12 +401,12 @@ function EquityTable({ breakdown }: { breakdown: EquityBreakdown }) {
   );
 }
 
-function countingSentence(b: EquityBreakdown): string | null {
+function countingSentence(b: EquityBreakdown, game: Game): string | null {
   if (!b.final || !b.byRank.every((r) => [0, 0.5, 1].includes(r.equity))) return null;
   const n = (e: number) => b.byRank.filter((r) => r.equity === e).reduce((s, r) => s + r.combos, 0);
   const total = b.byRank.reduce((s, r) => s + r.combos, 0);
   const parts = [`${n(1)} lose to you`, n(0.5) ? `${n(0.5)} tie` : null, `${n(0)} beat you`].filter(Boolean);
-  return `Of the ${total} cards they could hold, ${parts.join(", ")}.`;
+  return `Of the ${total} ${handWord(game, total)} they could hold, ${parts.join(", ")}.`;
 }
 
 function Reveal({ id, record, d }: { id: StepId; record: TrainingRecord; d: Derived }): ReactNode {
@@ -415,10 +419,10 @@ function Reveal({ id, record, d }: { id: StepId; record: TrainingRecord; d: Deri
         <>
           <Compare yours={answers.equityRandom} truth={100 * b.equity} />
           <p className="muted small">
-            {countingSentence(b) ??
-              "Your equity against each card they could hold, averaged over the board cards still to come, then averaged over the cards (each equally likely):"}
+            {countingSentence(b, decision.game) ??
+              `Your equity against each ${handWord(decision.game, 1)} they could hold, averaged over the board cards still to come, then averaged over the ${handWord(decision.game, 2)} (each equally likely):`}
           </p>
-          <EquityTable breakdown={b} />
+          <EquityTable breakdown={b} game={decision.game} />
         </>
       );
     }
@@ -448,7 +452,7 @@ function Reveal({ id, record, d }: { id: StepId; record: TrainingRecord; d: Deri
               </div>
             );
           })}
-          <p className="muted small">The solver's range: how likely each card is, given how the solver plays and the cards you can see.</p>
+          <p className="muted small">The solver's range: how likely each hand is, given how the solver plays and the cards you can see.</p>
         </div>
       );
     }
@@ -462,7 +466,7 @@ function Reveal({ id, record, d }: { id: StepId; record: TrainingRecord; d: Deri
         <>
           <Compare yours={answers.equityRange} truth={100 * b.equity} />
           {implied !== null && <p className="small">Your range estimate gives an equity of {pct(implied, 1)}.</p>}
-          <EquityTable breakdown={b} />
+          <EquityTable breakdown={b} game={decision.game} />
           <p className="muted small">Equity = sum of (chance they hold it × your equity against it).</p>
         </>
       );

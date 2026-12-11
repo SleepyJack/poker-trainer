@@ -33,6 +33,7 @@ export function App() {
         </nav>
       </header>
       <main>
+        {state.status === "loading" && <div className="panel">Loading {config.name}…</div>}
         {state.status === "solving" && (
           <div className="panel">
             Solving {config.name}…

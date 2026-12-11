@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeRng } from "../core/cards";
 import { Game } from "../core/game";
-import { BROADWAY, LEDUC } from "../core/presets";
+import { BROADWAY, FLOP, LEDUC } from "../core/presets";
 import { DecisionNode } from "../core/tree";
 import { CfrSolver, solve } from "../solver/cfr";
 import { act, dealBoard, dealHand, newMatch, solverAction } from "./match";
@@ -31,7 +31,7 @@ function sampleDecisions(n: number): Decision[] {
   while (out.length < n) {
     let hand = dealHand(game, tree, match, rng);
     while (hand.node.kind !== "terminal") {
-      if (hand.node.kind === "chance") hand = dealBoard(hand);
+      if (hand.node.kind === "chance") hand = dealBoard(game, hand);
       else {
         const node: DecisionNode = hand.node;
         out.push({ game, strategy, node, hero: node.player, heroHand: hand.hands[node.player] });
@@ -120,20 +120,26 @@ describe("steps with several bet sizes (Broadway)", () => {
     expect(t.bets[1].bluffBreakeven).toBeCloseTo(2 / 4, 12);
   });
 
-  it("matches the solver's EV for calls that end the betting", () => {
-    let checked = 0;
-    for (const node of bsolver.tree.decisionNodes) {
-      if (node.street !== 1 || node.toCall === 0 || node.actions.some((a) => a.code === "b")) continue;
-      for (let hand = 0; hand < bgame.numHands && checked < 200; hand += 3) {
-        if (bgame.handTouchesCards(hand, node.board)) continue;
-        const d: Decision = { game: bgame, strategy: bstrategy, node, hero: node.player, heroHand: hand };
-        const t = computeTruths(d);
-        if (!t.equityRange) continue;
-        expect(t.solverEvCall!).toBeCloseTo(evCallFormula(t.equityRange.equity, t.pot, t.toCall), 9);
-        checked++;
+  for (const [name, cfg] of [["Broadway", BROADWAY], ["Flop hold'em, by rank", FLOP]] as const) {
+    it(`matches the solver's EV for calls that end the betting (${name})`, () => {
+      const game = cfg === BROADWAY ? bgame : new Game(cfg);
+      const solver = cfg === BROADWAY ? bsolver : new CfrSolver(game);
+      if (cfg !== BROADWAY) solver.run(30);
+      const strategy = cfg === BROADWAY ? bstrategy : solver.averageStrategy();
+      let checked = 0;
+      for (const node of solver.tree.decisionNodes) {
+        if (node.street !== 1 || node.toCall === 0 || node.actions.some((a) => a.code === "b")) continue;
+        for (let hand = 0; hand < game.numHands && checked < 200; hand += cfg === BROADWAY ? 3 : 1) {
+          if (game.handTouchesCards(hand, node.board)) continue;
+          const d: Decision = { game, strategy, node, hero: node.player, heroHand: hand };
+          const t = computeTruths(d);
+          if (!t.equityRange) continue;
+          expect(t.solverEvCall!).toBeCloseTo(evCallFormula(t.equityRange.equity, t.pot, t.toCall), 9);
+          checked++;
+        }
+        if (checked >= 200) break;
       }
-      if (checked >= 200) break;
-    }
-    expect(checked).toBeGreaterThan(50);
-  });
+      expect(checked).toBeGreaterThan(50);
+    });
+  }
 });

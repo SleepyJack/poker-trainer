@@ -7,9 +7,10 @@ import { terminalValues } from "./terminal";
  * vector ("vectorized" CFR). An information set is (public decision node,
  * acting player's hand), so the strategy at a node is a hands × actions table.
  *
- * Values are counterfactual: v[h] for player i is the sum over opponent hands
- * and chance outcomes of (opponent reach × chance probability × payoff). Divide
- * by Game.opponentHandsPerHand to get chips per hand.
+ * Values are counterfactual: v[h] for player i is the sum over real opponent
+ * hands and chance outcomes of (opponent reach × chance probability × payoff),
+ * for one real hand of h. Divide by Game.opponentHandsPerHand to get chips per
+ * hand.
  *
  * The traversal runs millions of times per solve, so every node has
  * preallocated buffers (indexed by node id) and the hot loops avoid
@@ -85,11 +86,15 @@ class Traversal {
       for (let k = 0; k < node.children.length; k++) {
         const child = node.children[k];
         const mask = node.masks[k];
+        const live = node.live[k];
         const ri = this.ri[child.id];
         const ro = this.ro[child.id];
+        // Reach only says whether a hand is still possible; how many real deals
+        // a child stands for is counted once, in this player's value below (and
+        // for the opponent's cards, at the terminal nodes).
         for (let h = 0; h < H; h++) {
-          ri[h] = reachI[h] * mask[h];
-          ro[h] = reachO[h] * mask[h] * p;
+          ri[h] = reachI[h] * live[h];
+          ro[h] = reachO[h] * live[h] * p;
         }
         const cv = this.walk(child, i, ri, ro, mode, strategyOf, update);
         for (let h = 0; h < H; h++) v[h] += mask[h] * cv[h];
@@ -254,8 +259,8 @@ export function nodeValues(
 
 export function evaluateStrategy(game: Game, tree: Tree, strategy: Strategy): { gameValue: number; exploitability: number } {
   const ones = new Float64Array(game.numHands).fill(1);
-  const norm = game.numHands * game.opponentHandsPerHand;
-  const sum = (v: Float64Array) => v.reduce((s, x) => s + x, 0) / norm;
+  const norm = game.totalHands * game.opponentHandsPerHand;
+  const sum = (v: Float64Array) => v.reduce((s, x, h) => s + x * game.handWeights[h], 0) / norm;
   const gameValue = sum(nodeValues(game, tree.root, 0, ones, strategy));
   const br0 = sum(nodeValues(game, tree.root, 0, ones, strategy, true));
   const br1 = sum(nodeValues(game, tree.root, 1, ones, strategy, true));

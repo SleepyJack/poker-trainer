@@ -36,7 +36,7 @@ export interface StepInfo {
 }
 
 export const STEPS: StepInfo[] = [
-  { id: "equityRandom", title: "Equity vs. a random card", defaultOn: true },
+  { id: "equityRandom", title: "Equity vs. a random hand", defaultOn: true },
   { id: "range", title: "Estimate their range", defaultOn: false },
   { id: "equityRange", title: "Equity vs. their range", defaultOn: true },
   { id: "potOdds", title: "Pot odds", defaultOn: true },
@@ -56,9 +56,9 @@ export function stepPrompt(id: StepId, t: Truths, bet?: BetTruth): string {
   const putIn = t.toCall > 0 ? `raise ${amount - t.toCall}, putting in ${amount} chips (${t.toCall} to call plus ${amount - t.toCall} more)` : `bet ${amount}`;
   switch (id) {
     case "equityRandom":
-      return "If every card they could hold were equally likely, what's your equity?";
+      return "If every hand they could hold were equally likely, what's your equity?";
     case "range":
-      return "Given how they've played, how likely is each card?";
+      return "Given how they've played, how likely is each hand?";
     case "equityRange":
       return "Given how they've played, what's your equity against what they're likely to hold?";
     case "potOdds":
@@ -93,7 +93,7 @@ export interface RankEquity {
   weight: number;
   /** Hero's equity against this rank. */
   equity: number;
-  /** Number of individual cards (or hands) of this rank they could hold. */
+  /** Number of individual cards or hands with these ranks they could hold. */
   combos: number;
 }
 
@@ -175,7 +175,7 @@ export function equityBreakdown(game: Game, heroHand: number, board: readonly nu
     const cur = byLabel.get(label) ?? { label, weight: 0, equity: 0, combos: 0, order };
     cur.equity += e.weight * eq; // weighted sum for now
     cur.weight += e.weight;
-    cur.combos += 1;
+    cur.combos += e.count;
     byLabel.set(label, cur);
   }
   const byRank = [...byLabel.values()]
@@ -196,13 +196,13 @@ export function rangeFromRankWeights(d: Decision, weights: Record<string, number
   const counts = new Map<string, number>();
   for (const e of uniform) {
     const label = d.game.handRankLabel(e.hand);
-    counts.set(label, (counts.get(label) ?? 0) + 1);
+    counts.set(label, (counts.get(label) ?? 0) + e.count);
   }
   const total = [...counts.keys()].reduce((s, l) => s + Math.max(0, weights[l] ?? 0), 0);
   return uniform.map((e) => {
     const label = d.game.handRankLabel(e.hand);
     const w = total > 0 ? Math.max(0, weights[label] ?? 0) / total : 1 / counts.size;
-    return { ...e, weight: w / counts.get(label)! };
+    return { ...e, weight: (w * e.count) / counts.get(label)! };
   });
 }
 
@@ -250,10 +250,11 @@ export function computeTruths(d: Decision): Truths {
       const sigma = strategy[reply.decisionIndex];
       let total = 0;
       let folds = 0;
+      const seen = [...game.hands[heroHand], ...node.board];
       for (let h = 0; h < game.numHands; h++) {
-        if (villainReach[h] === 0 || game.handsOverlap(h, heroHand)) continue;
-        total += villainReach[h];
-        folds += villainReach[h] * sigma[h * A + f];
+        const w = villainReach[h] === 0 ? 0 : villainReach[h] * game.liveCount(h, seen);
+        total += w;
+        folds += w * sigma[h * A + f];
       }
       foldFrequency = total > 0 ? folds / total : 0;
       opponentCanRaise = reply.actions.some((x) => x.code === "b");

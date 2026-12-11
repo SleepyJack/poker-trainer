@@ -1,4 +1,4 @@
-import { choose, combinations, range } from "./cards";
+import { choose } from "./cards";
 import { BetSize, GameConfig, StreetConfig } from "./config";
 import { Game } from "./game";
 
@@ -67,14 +67,19 @@ export interface DecisionNode extends NodeBase {
 
 export interface ChanceNode extends NodeBase {
   kind: "chance";
-  /** Cards dealt for each child. */
+  /** Cards dealt for each child (representative cards in a by-rank game). */
   deals: number[][];
-  /** For each child: 1 for hands that don't collide with the new board. */
+  /**
+   * For each child and hand: how many real deals the child stands for that
+   * are possible alongside the hand (1 or 0 unless the game is by rank).
+   */
   masks: Float64Array[];
-  /** Probability of each deal given both players' hands. */
+  /** For each child: 1 for hands that can still be held, else 0. */
+  live: Float64Array[];
+  /** Probability of each real deal given both players' hands. */
   probability: number;
   children: GameNode[];
-  /** Child index by sorted card key. */
+  /** Child index by Game.dealKey of the deal. */
   childByKey: Map<string, number>;
 }
 
@@ -137,21 +142,23 @@ export function buildTree(game: Game): Tree {
         lastIncrement: 0,
       });
     }
-    const remaining = range(game.deckSize).filter((c) => !board.includes(c));
-    const deals = combinations(remaining, newCards);
+    const deals = game.dealOptions(board, newCards);
     const node: ChanceNode = {
       ...base(parent, childIndex, street, board, committed, history),
       kind: "chance",
       deals,
       masks: [],
+      live: [],
       probability: 1 / choose(game.deckSize - 2 * cfg.holeCards - board.length, newCards),
       children: [],
       childByKey: new Map(),
     };
     deals.forEach((deal, i) => {
       const newBoard = [...board, ...deal];
-      node.masks.push(game.availabilityMask(deal));
-      node.childByKey.set([...deal].sort((a, b) => a - b).join(","), i);
+      const counts = game.dealCounts(board, deal);
+      node.masks.push(counts);
+      node.live.push(counts.map((c) => (c > 0 ? 1 : 0)));
+      node.childByKey.set(game.dealKey(deal), i);
       node.children.push(
         betting(node, i, newBoard, history, {
           street,
@@ -241,7 +248,8 @@ export function buildTree(game: Game): Tree {
 
 /**
  * Counts decision nodes without building the tree, to warn before an expensive
- * solve. Exact for fixed bet sizes; an upper bound when sizes can merge.
+ * solve. Exact for fixed bet sizes in a card-by-card game; an upper bound when
+ * sizes can merge or the game is solved by rank.
  */
 export function estimateTreeSize(cfg: GameConfig): { decisionNodes: number; boards: number } {
   const deck = cfg.ranks.length * cfg.suits;

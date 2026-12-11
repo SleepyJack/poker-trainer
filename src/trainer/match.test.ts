@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { makeRng } from "../core/cards";
 import { Game } from "../core/game";
-import { KUHN, LEDUC } from "../core/presets";
+import { FLOP, KUHN, LEDUC } from "../core/presets";
 import { solve } from "../solver/cfr";
 import { buildTree } from "../core/tree";
 import { act, dealBoard, dealHand, handResult, matchOver, maxRisk, newMatch, settle, solverAction } from "./match";
@@ -12,17 +12,17 @@ describe("match", () => {
     expect(maxRisk(buildTree(new Game(KUHN)))).toBe(2);
   });
 
-  for (const cfg of [KUHN, LEDUC]) {
+  for (const cfg of [KUHN, LEDUC, FLOP]) {
     it(`plays full hands, conserving chips and alternating seats (${cfg.id})`, () => {
       const game = new Game(cfg);
-      const { solver, strategy } = solve(game, { targetExploitability: 1e-3 });
+      const { solver, strategy } = solve(game, { targetExploitability: 1e-3, maxIterations: cfg === FLOP ? 20 : 1000 });
       const rng = makeRng(11);
       let match = newMatch(1000);
       for (let i = 0; i < 200; i++) {
         let hand = dealHand(game, solver.tree, match, rng);
         expect(hand.heroSeat).toBe(i % 2);
         while (hand.node.kind !== "terminal") {
-          hand = hand.node.kind === "chance" ? dealBoard(hand) : act(hand, solverAction(strategy, hand, rng));
+          hand = hand.node.kind === "chance" ? dealBoard(game, hand) : act(hand, solverAction(strategy, hand, rng));
         }
         const result = handResult(game, hand, hand.node);
         expect(Math.abs(result.heroNet)).toBeLessThanOrEqual(maxRisk(solver.tree));

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { reachProbabilities } from "../analysis/spot";
 import { DecisionNode, describePath, GameNode, pathFromRoot } from "../core/tree";
-import { CardView, HandView, pct } from "./Cards";
+import { HandView, pct, SolverCardView } from "./Cards";
 import { SolvedGame } from "./useSolvedGame";
 
 const BET_SHADES = ["#e0b062", "#c9873a", "#9c5f1f", "#6e3f10"];
@@ -46,12 +46,12 @@ export function StrategyExplorer({ solved }: { solved: SolvedGame }) {
 
       {node.kind === "chance" && (
         <>
-          <p>Deal the board card:</p>
+          <p>Deal the board:</p>
           <div className="cards">
             {node.deals.map((deal, i) => (
               <button key={i} className="card-button" onClick={() => setNode(node.children[i])}>
                 {deal.map((c) => (
-                  <CardView key={c} game={game} card={c} />
+                  <SolverCardView key={c} game={game} card={c} />
                 ))}
               </button>
             ))}
@@ -65,7 +65,7 @@ export function StrategyExplorer({ solved }: { solved: SolvedGame }) {
           const sigma = strategy[node.decisionIndex];
           const reach = reachProbabilities(game, node, strategy)[node.player];
           const maxReach = Math.max(...reach);
-          const hands = game.hands.map((_, h) => h).filter((h) => !game.handTouchesCards(h, node.board)).reverse();
+          const hands = game.hands.map((_, h) => h).filter((h) => game.liveCount(h, node.board) > 0).reverse();
           return (
             <>
               <p>
@@ -76,7 +76,7 @@ export function StrategyExplorer({ solved }: { solved: SolvedGame }) {
                     {" "}
                     Board:{" "}
                     {node.board.map((c) => (
-                      <CardView key={c} game={game} card={c} />
+                      <SolverCardView key={c} game={game} card={c} />
                     ))}
                   </>
                 )}

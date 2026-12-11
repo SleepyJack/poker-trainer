@@ -1,4 +1,3 @@
-import { combinations, range } from "../core/cards";
 import { Game } from "../core/game";
 import { DecisionNode, GameNode, pathFromRoot } from "../core/tree";
 import { nodeValues, Strategy } from "../solver/cfr";
@@ -32,7 +31,7 @@ export function reachProbabilities(game: Game, node: GameNode, strategy: Strateg
       const r = reach[n.player];
       for (let h = 0; h < game.numHands; h++) r[h] *= sigma[h * A + childIndex];
     } else if (n.kind === "chance") {
-      const mask = n.masks[childIndex];
+      const mask = n.live[childIndex];
       for (const r of reach) for (let h = 0; h < game.numHands; h++) r[h] *= mask[h];
     }
   }
@@ -44,6 +43,8 @@ export interface RangeEntry {
   label: string;
   /** Probability the opponent holds this hand, given everything the hero knows. */
   weight: number;
+  /** Number of real hands this entry stands for, given the cards the hero can see (1 unless by rank). */
+  count: number;
 }
 
 /** The opponent's range at the spot, as the hero sees it (card removal included). */
@@ -52,10 +53,12 @@ export function opponentRange(game: Game, spot: Spot, strategy: Strategy): Range
   const reach = reachProbabilities(game, spot.node, strategy)[villain];
   const entries: RangeEntry[] = [];
   let total = 0;
+  const seen = [...game.hands[spot.heroHand], ...spot.node.board];
   for (let h = 0; h < game.numHands; h++) {
-    if (reach[h] === 0 || game.handsOverlap(h, spot.heroHand)) continue;
-    entries.push({ hand: h, label: game.handLabel(h), weight: reach[h] });
-    total += reach[h];
+    const count = reach[h] === 0 ? 0 : game.liveCount(h, seen);
+    if (count === 0) continue;
+    entries.push({ hand: h, label: game.handLabel(h), weight: reach[h] * count, count });
+    total += reach[h] * count;
   }
   for (const e of entries) e.weight /= total;
   return entries;
@@ -83,16 +86,15 @@ export function rangeByRank(game: Game, rangeEntries: RangeEntry[]): { label: st
  */
 export function equityAgainstHand(game: Game, heroHand: number, board: readonly number[], oppHand: number): number {
   const toCome = game.config.streets.reduce((s, st) => s + st.boardCards, 0) - board.length;
-  const dead = new Set([...game.hands[heroHand], ...game.hands[oppHand], ...board]);
-  const live = range(game.deckSize).filter((c) => !dead.has(c));
-  const runouts = toCome > 0 ? combinations(live, toCome) : [[]];
   let share = 0;
-  for (const runout of runouts) {
-    const scores = game.scoresOnBoard([...board, ...runout]);
+  let total = 0;
+  for (const { cards, weight } of game.runouts([...game.hands[heroHand], ...game.hands[oppHand], ...board], toCome)) {
+    const scores = game.scoresOnBoard([...board, ...cards]);
     const d = scores[heroHand] - scores[oppHand];
-    share += d > 0 ? 1 : d === 0 ? 0.5 : 0;
+    share += weight * (d > 0 ? 1 : d === 0 ? 0.5 : 0);
+    total += weight;
   }
-  return share / runouts.length;
+  return share / total;
 }
 
 /** Showdown equity against a weighted range (weights summing to 1). */
@@ -102,11 +104,17 @@ export function equityVsRange(game: Game, heroHand: number, board: readonly numb
 
 /** Every hand the opponent could hold, equally likely (what you know with no reads at all). */
 export function uniformRange(game: Game, heroHand: number, board: readonly number[]): RangeEntry[] {
-  const hands: number[] = [];
+  const seen = [...game.hands[heroHand], ...board];
+  const entries: RangeEntry[] = [];
+  let total = 0;
   for (let h = 0; h < game.numHands; h++) {
-    if (!game.handsOverlap(h, heroHand) && !game.handTouchesCards(h, board)) hands.push(h);
+    const count = game.liveCount(h, seen);
+    if (count === 0) continue;
+    entries.push({ hand: h, label: game.handLabel(h), weight: count, count });
+    total += count;
   }
-  return hands.map((h) => ({ hand: h, label: game.handLabel(h), weight: 1 / hands.length }));
+  for (const e of entries) e.weight /= total;
+  return entries;
 }
 
 export interface PotOdds {
@@ -134,8 +142,9 @@ export function actionAnalysis(game: Game, spot: Spot, strategy: Strategy): Acti
   const { node, hero, heroHand } = spot;
   const villain = (1 - hero) as 0 | 1;
   const reachVillain = reachProbabilities(game, node, strategy)[villain];
+  const seen = [...game.hands[heroHand], ...node.board];
   let norm = 0;
-  for (let h = 0; h < game.numHands; h++) if (!game.handsOverlap(h, heroHand)) norm += reachVillain[h];
+  for (let h = 0; h < game.numHands; h++) if (reachVillain[h] > 0) norm += reachVillain[h] * game.liveCount(h, seen);
   const A = node.actions.length;
   return node.actions.map((action, a) => ({
     label: action.label,

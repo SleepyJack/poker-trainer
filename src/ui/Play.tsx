@@ -3,7 +3,7 @@ import { Game } from "../core/game";
 import { DecisionNode } from "../core/tree";
 import { act, dealBoard, dealHand, Hand, handResult, HandResult, Match, matchOver, newMatch, settle, solverAction } from "../trainer/match";
 import { Decision, STEPS, StepId } from "../trainer/steps";
-import { CardBack, CardView, HandView } from "./Cards";
+import { CardBack, CardsView } from "./Cards";
 import { DecisionReview, makeReview, ReviewView, TrainingPanel, useTraining } from "./Training";
 import { SolvedGame } from "./useSolvedGame";
 
@@ -56,8 +56,8 @@ export function Play({ solved }: { solved: SolvedGame }) {
     if (heroToAct) return;
     const timer = setTimeout(() => {
       if (node.kind === "chance") {
-        const next = dealBoard(hand);
-        setLog((l) => [...l, { kind: "event", text: `Board: ${next.node.board.slice(node.board.length).map((c) => game.cardLabel(c)).join(" ")}` }]);
+        const next = dealBoard(game, hand);
+        setLog((l) => [...l, { kind: "event", text: `Board: ${next.board.slice(hand.board.length).map((c) => game.realCardLabel(c)).join(" ")}` }]);
         setHand(next);
       } else {
         const a = solverAction(strategy, hand, Math.random);
@@ -241,9 +241,9 @@ function HeroTurn({
 function HandRankings({ game, hand }: { game: Game; hand: Hand }) {
   const categories = game.evaluator.categories;
   if (categories.length < 2) return null;
-  const board = hand.node.board;
+  const board = hand.board;
   const complete = board.length === game.config.streets.reduce((n, s) => n + s.boardCards, 0);
-  const mine = complete ? game.evaluator.categoryOf([...game.hands[hand.hands[hand.heroSeat]], ...board]) : null;
+  const mine = complete ? game.evaluator.categoryOf([...hand.cards[hand.heroSeat], ...board]) : null;
   return (
     <details className="panel rankings" open>
       <summary>Hand rankings (best first)</summary>
@@ -254,7 +254,7 @@ function HandRankings({ game, hand }: { game: Game; hand: Hand }) {
           </span>
         ))}
       </div>
-      <p className="muted small">{mine ? "Your hand is highlighted." : "Your hand is your card plus the board; it's highlighted once the board is dealt."}</p>
+      <p className="muted small">{mine ? "Your hand is highlighted." : `Your hand is your card${game.config.holeCards > 1 ? "s" : ""} plus the board; it's highlighted once the board is dealt.`}</p>
     </details>
   );
 }
@@ -287,7 +287,7 @@ function Table({
             Opponent · {stackNow(1)} chips {opponentSeat === 0 ? "· acts first" : ""}
           </div>
           <div className="cards">
-            {result ? <HandView game={game} hand={hand.hands[opponentSeat]} /> : game.hands[0].map((_, i) => <CardBack key={i} />)}
+            {result ? <CardsView game={game} cards={hand.cards[opponentSeat]} /> : hand.cards[opponentSeat].map((_, i) => <CardBack key={i} />)}
           </div>
         </div>
         <div className="pot">
@@ -298,10 +298,10 @@ function Table({
         <div className="seat">
           <div className="label">Board</div>
           <div className="cards">
-            {node.board.map((c) => (
-              <CardView key={c} game={game} card={c} />
+            {hand.board.map((c) => (
+              <CardsView key={c} game={game} cards={[c]} />
             ))}
-            {Array.from({ length: boardSlots - node.board.length }, (_, i) => (
+            {Array.from({ length: boardSlots - hand.board.length }, (_, i) => (
               <span key={i} className="card empty" />
             ))}
           </div>
@@ -312,7 +312,7 @@ function Table({
           You · {stackNow(0)} chips {heroSeat === 0 ? "· act first" : ""}
         </div>
         <div className="cards">
-          <HandView game={game} hand={hand.hands[heroSeat]} />
+          <CardsView game={game} cards={hand.cards[heroSeat]} />
         </div>
       </div>
       {actionBar ? (

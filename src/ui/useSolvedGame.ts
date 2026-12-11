@@ -16,33 +16,36 @@ export interface SolvedGame {
 }
 
 export type SolveState =
+  | { status: "loading" }
   | { status: "solving"; progress: SolveStats | null }
   | { status: "ready"; solved: SolvedGame }
   | { status: "error"; message: string };
 
 const cache = new Map<string, SolvedGame>();
 
-/** Presets come solved with the site; other games are solved in a worker. */
-function precomputedSolution(config: GameConfig): SolvedGame | null {
-  const saved = precomputed[config.id];
-  if (!saved || !PRESETS.includes(config)) return null;
+/** Presets come solved with the site, one file each, loaded on first use; other games are solved in a worker. */
+async function loadPrecomputed(config: GameConfig): Promise<SolvedGame | null> {
+  const load = precomputed[config.id];
+  if (!load) return null;
+  const saved = (await load()).default;
   const game = new Game(config);
   const tree = buildTree(game);
   return { game, tree, strategy: decodeStrategy(saved.strategy, tree, game.numHands), stats: saved.stats };
 }
 
 function cached(config: GameConfig): SolvedGame | undefined {
-  if (!cache.has(config.id)) {
-    const solved = precomputedSolution(config);
-    if (solved) cache.set(config.id, solved);
-  }
   return cache.get(config.id);
 }
+
+const isPrecomputed = (config: GameConfig) => PRESETS.includes(config) && config.id in precomputed;
+
+/** What to show while a game isn't ready yet. */
+const pending = (config: GameConfig): SolveState => (isPrecomputed(config) ? { status: "loading" } : { status: "solving", progress: null });
 
 export function useSolvedGame(config: GameConfig): SolveState {
   const [state, setState] = useState<SolveState>(() => {
     const hit = cached(config);
-    return hit ? { status: "ready", solved: hit } : { status: "solving", progress: null };
+    return hit ? { status: "ready", solved: hit } : pending(config);
   });
 
   useEffect(() => {
@@ -50,6 +53,21 @@ export function useSolvedGame(config: GameConfig): SolveState {
     if (hit) {
       setState({ status: "ready", solved: hit });
       return;
+    }
+    if (isPrecomputed(config)) {
+      let cancelled = false;
+      setState({ status: "loading" });
+      loadPrecomputed(config).then(
+        (solved) => {
+          if (cancelled || !solved) return;
+          cache.set(config.id, solved);
+          setState({ status: "ready", solved });
+        },
+        (e: unknown) => !cancelled && setState({ status: "error", message: `Couldn't load the solution: ${String(e)}` }),
+      );
+      return () => {
+        cancelled = true;
+      };
     }
     setState({ status: "solving", progress: null });
     const worker = new Worker(new URL("../worker/solver.worker.ts", import.meta.url), { type: "module" });
@@ -73,7 +91,7 @@ export function useSolvedGame(config: GameConfig): SolveState {
   // until the effect above runs. Never hand that to the views.
   if (state.status === "ready" && state.solved.game.config !== config) {
     const hit = cached(config);
-    return hit ? { status: "ready", solved: hit } : { status: "solving", progress: null };
+    return hit ? { status: "ready", solved: hit } : pending(config);
   }
   return state;
 }

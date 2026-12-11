@@ -48,4 +48,21 @@ export const BROADWAY: GameConfig = {
   flushes: true,
 };
 
-export const PRESETS: GameConfig[] = [BROADWAY, LEDUC, KUHN];
+export const FLOP: GameConfig = {
+  id: "flop",
+  name: "Flop hold'em",
+  description:
+    "Twenty cards (10 to A in four suits). Two private cards each, a betting round, a three-card flop, a second betting round. Your hand is your two cards plus the flop, ranked as in hold'em: pair, two pair, three of a kind, full house, four of a kind. There are no straights or flushes: with only five ranks, five unpaired cards are always 10-J-Q-K-A, and a flush would have to be a royal flush. Bets and raises can be min, half pot or pot.",
+  ranks: ["T", "J", "Q", "K", "A"],
+  suits: 4,
+  holeCards: 2,
+  ante: 1,
+  streets: [
+    { boardCards: 0, sizes: ["min", 0.5, 1], maxBets: 2 },
+    { boardCards: 3, sizes: ["min", 0.5, 1], maxBets: 2 },
+  ],
+  straights: false,
+  flushes: false,
+};
+
+export const PRESETS: GameConfig[] = [FLOP, BROADWAY, LEDUC, KUHN];

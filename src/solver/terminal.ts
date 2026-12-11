@@ -9,8 +9,9 @@ import { TerminalNode } from "../core/tree";
  * v[h] = sum over opponent hands h' not sharing a card with h of
  *        reachOpp[h'] * payoff(h, h').
  *
- * Card removal is handled by inclusion–exclusion over per-card sums, which is
- * exact for 1- and 2-card hands.
+ * In card-by-card games, card removal is handled by inclusion–exclusion over
+ * per-card sums, which is exact for 1- and 2-card hands. In by-rank games it's
+ * done by counting the copies of each rank left (see byRankValues).
  *
  * These run millions of times per solve, so they write into a caller-supplied
  * buffer and use flat arrays rather than allocating.
@@ -23,7 +24,59 @@ export function terminalValues(
   out: Float64Array = new Float64Array(game.numHands),
 ): Float64Array {
   const s = scratchFor(game);
+  if (game.byRank) return byRankValues(game, s, node, i, reachOpp, out);
   return node.folder === null ? showdownValues(game, s, node, reachOpp, out) : foldValues(game, s, node, i, reachOpp, out);
+}
+
+/**
+ * By-rank games have few hands, so a direct sum is fast. counts[h][o] is the
+ * number of real opponent hands of o possible alongside one real hand of h
+ * and the board; signed[h][o] is that times the showdown result (+1, 0, -1).
+ */
+interface RankMatrices {
+  counts: Float64Array;
+  signed: Float64Array;
+}
+
+function rankMatrices(game: Game, s: Scratch, board: readonly number[]): RankMatrices {
+  const key = game.dealKey(board);
+  let m = s.rankMatrices.get(key);
+  if (!m) {
+    const H = game.numHands;
+    // Scores only exist once the board is complete (folds can come earlier).
+    const complete = board.length === game.config.streets.reduce((n, st) => n + st.boardCards, 0);
+    const scores = complete ? game.scoresOnBoard(board) : null;
+    const counts = new Float64Array(H * H);
+    const signed = new Float64Array(H * H);
+    for (let h = 0; h < H; h++) {
+      if (game.liveCount(h, board) === 0) continue;
+      const dead = [...game.hands[h], ...board];
+      for (let o = 0; o < H; o++) {
+        const n = game.liveCount(o, dead);
+        if (n === 0) continue;
+        counts[h * H + o] = n;
+        if (scores) signed[h * H + o] = n * Math.sign(scores[h] - scores[o]);
+      }
+    }
+    m = { counts, signed };
+    s.rankMatrices.set(key, m);
+  }
+  return m;
+}
+
+function byRankValues(game: Game, s: Scratch, node: TerminalNode, i: 0 | 1, reachOpp: Float64Array, out: Float64Array): Float64Array {
+  const H = game.numHands;
+  const showdown = node.folder === null;
+  const { counts, signed } = rankMatrices(game, s, node.board);
+  const matrix = showdown ? signed : counts;
+  const payoff = showdown ? node.committed[0] : node.folder === i ? -node.committed[i] : node.committed[node.folder!];
+  for (let h = 0; h < H; h++) {
+    let sum = 0;
+    const row = h * H;
+    for (let o = 0; o < H; o++) sum += reachOpp[o] * matrix[row + o];
+    out[h] = payoff * sum;
+  }
+  return out;
 }
 
 interface Scratch {
@@ -33,6 +86,7 @@ interface Scratch {
   card1: Int32Array;
   orders: Map<string, ShowdownOrder>;
   nodeOrders: WeakMap<TerminalNode, ShowdownOrder>;
+  rankMatrices: Map<string, RankMatrices>;
 }
 
 const scratchByGame = new WeakMap<Game, Scratch>();
@@ -47,6 +101,7 @@ function scratchFor(game: Game): Scratch {
       card1: Int32Array.from({ length: H }, (_, i) => (game.hands[i].length > 1 ? game.hands[i][1] : -1)),
       orders: new Map(),
       nodeOrders: new WeakMap(),
+      rankMatrices: new Map(),
     };
     scratchByGame.set(game, s);
   }
@@ -152,15 +207,17 @@ function showdownValues(game: Game, s: Scratch, node: TerminalNode, reachOpp: Fl
   return out;
 }
 
-/** Straightforward O(H²) version, used to test the fast one. */
+/** Straightforward O(H²) version, used to test the fast one. Works for card-by-card and by-rank games. */
 export function terminalValuesBruteForce(game: Game, node: TerminalNode, i: 0 | 1, reachOpp: Float64Array): Float64Array {
   const v = new Float64Array(game.numHands);
   const scores = node.folder === null ? game.scoresOnBoard(node.board) : null;
   for (let h = 0; h < game.numHands; h++) {
-    if (game.handTouchesCards(h, node.board)) continue;
+    if (game.liveCount(h, node.board) === 0) continue;
+    const dead = [...game.hands[h], ...node.board];
     let sum = 0;
     for (let o = 0; o < game.numHands; o++) {
-      if (reachOpp[o] === 0 || game.handsOverlap(h, o)) continue;
+      const n = reachOpp[o] === 0 ? 0 : game.liveCount(o, dead);
+      if (n === 0) continue;
       let payoff: number;
       if (node.folder !== null) {
         payoff = node.folder === i ? -node.committed[i] : node.committed[node.folder];
@@ -168,7 +225,7 @@ export function terminalValuesBruteForce(game: Game, node: TerminalNode, i: 0 | 
         const d = scores![h] - scores![o];
         payoff = d > 0 ? node.committed[0] : d < 0 ? -node.committed[0] : 0;
       }
-      sum += reachOpp[o] * payoff;
+      sum += reachOpp[o] * n * payoff;
     }
     v[h] = sum;
   }
